@@ -78,6 +78,17 @@ export class Engine {
         this.cursor.invalidate();
     }
 
+    /**
+     * Un nouvel écran vient d'apparaître sous le doigt.
+     *
+     * Le curseur reste inerte le temps que le joueur voie ce qui s'affiche :
+     * valider à sa place, ce serait décider pour lui.
+     */
+    screenChanged() {
+        this.cursor.invalidate();
+        this.cursor.disarm();
+    }
+
     // ==========================================================
     //  CYCLE DE VIE DES JEUX
     // ==========================================================
@@ -119,7 +130,7 @@ export class Engine {
 
             this.header.setMode(state.isMenu === true);
             state.enter?.();
-            this.invalidateInteractives();
+            this.screenChanged();
 
             console.log(`✅ ENGINE: jeu démarré → ${GameClass.name}`);
         } catch (error) {

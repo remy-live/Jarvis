@@ -25,7 +25,7 @@ export class CaptureStudio {
         this.gallery = new CaptureGallery({
             onDownload: (item) => this.download(item),
             onDelete: (item) => this.remove(item),
-            onChange: () => this.engine.invalidateInteractives()
+            onChange: () => this.engine.screenChanged()
         });
 
         /** @type {{id:number,type:'photo'|'video',url:string,poster:string,date:Date,duration:number,extension:string}[]} */

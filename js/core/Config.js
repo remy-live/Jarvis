@@ -96,11 +96,16 @@ export const CONFIG = {
             derivativeCutoff: 1
         },
 
-        // Pincement pouce/index, avec hystérésis : on ferme sous le premier
-        // seuil, on ne rouvre qu'au-dessus du second. Un seuil unique
-        // faisait clignoter l'état dix fois par seconde.
-        pinchOn: 0.045,
-        pinchOff: 0.072,
+        // Pincement pouce/index, exprimé EN PART DE MAIN (distance
+        // pouce-index rapportée à la longueur de la paume) : un seuil en
+        // pixels dépendait de la distance à la caméra, et une personne un
+        // peu éloignée validait en permanence sans rien faire.
+        //
+        // Index tendu, pouce replié, on tourne autour de 0,7 ; un vrai
+        // pincement descend sous 0,3. L'hystérésis empêche l'état de
+        // clignoter quand la mesure flotte entre les deux.
+        pinchOn: 0.42,
+        pinchOff: 0.62,
 
         // Ouverture de bouche (normalisée) considérée comme "ouverte"
         mouthOpenThreshold: 0.05,
@@ -126,7 +131,23 @@ export const CONFIG = {
     /* --- MOTEUR --- */
     engine: {
         // Temps de survol (ms) pour valider un "clic" sans souris
-        dwellTime: 1200,
+        dwellTime: 1000,
+
+        // Rayon d'aimantation (px) : un bouton attire le curseur qui passe
+        // à côté. Viser au pixel près avec le doigt tendu est épuisant, et
+        // les cartes du menu sont séparées par des gouttières où le pointeur
+        // tombait sans cesse.
+        magnetRadius: 64,
+
+        // Tolérance (ms) avant de perdre une cible : le suivi tremble, et
+        // une sortie d'une frame ne doit pas remettre la jauge à zéro.
+        dwellGrace: 320,
+
+        // Délai d'armement (ms) après un clic ou un changement d'écran.
+        // Sans lui, revenir au menu validait aussitôt la carte qui se
+        // trouvait sous le doigt : on quittait un jeu pour en lancer un
+        // autre sans l'avoir demandé.
+        armDelay: 900,
 
         // Delta time maximum (s). Sans ça, un retour d'onglet fait exploser
         // la physique de tous les jeux d'un coup.

@@ -217,7 +217,9 @@ export class FallbackInput {
         setPoint(hand, 0, cx, cy + 0.14);                            // poignet
         setPoint(hand, 9, cx, cy + 0.07);                            // base du majeur
         setPoint(hand, 8, cx, cy);                                   // bout de l'index
-        setPoint(hand, 4, cx + (slot.pinch ? 0.02 : 0.10), cy + 0.03); // pouce
+        // Pouce : collé à l'index quand on pince, pour que le rapport
+        // pouce-index / paume soit celui d'un vrai pincement.
+        setPoint(hand, 4, cx + (slot.pinch ? 0.01 : 0.10), cy + (slot.pinch ? 0.012 : 0.03));
 
         return {
             active: true,

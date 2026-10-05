@@ -86,7 +86,10 @@ export class GameOverModal {
         // Pendant la modale : mains seules (on pilote un curseur, on ne joue plus)
         this.engine.inputs.setActiveTrackers({ hands: true, pose: false, face: false });
         this.engine.inputs.setSmoothing(CONFIG.input.menuSmoothing);
-        this.engine.invalidateInteractives();
+
+        // La modale s'ouvre souvent là où la main jouait encore : sans
+        // délai d'armement, « Rejouer » se déclencherait tout seul.
+        this.engine.screenChanged();
     }
 
     hide() {

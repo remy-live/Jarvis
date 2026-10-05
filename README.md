@@ -107,7 +107,7 @@ un duel tout seul.
 | Geste | Effet |
 | --- | --- |
 | Pointer avec l'index | Déplacer le curseur |
-| Garder la main immobile sur un bouton | Valider (cercle de progression) |
+| Garder la main sur un bouton | Valider (la cible se remplit) |
 | Pincer pouce + index | Valider immédiatement |
 | Entrer dans le champ côté gauche / droit | Devenir joueur 1 / joueur 2 |
 
@@ -264,6 +264,36 @@ this.setup({ cameraMode: 'fullscreen', hands: true, pose: false, face: false });
 ```
 
 Chaque détecteur inutile coûte environ 30 % de CPU pour rien.
+
+---
+
+## Viser au doigt
+
+Pointer du doigt n'a ni la précision ni la stabilité d'une souris : la main
+tremble, le bras fatigue, et le suivi ajoute son propre bruit. Quatre
+aménagements, sans lesquels choisir dans un menu est un travail :
+
+- **aimantation.** Un bouton attire le curseur qui passe à moins de
+  `magnetRadius` (64 px par défaut). Les gouttières entre les cartes ne sont
+  plus des trous où le pointeur tombe ;
+- **tolérance.** Sortir de la cible une fraction de seconde ne remet pas la
+  jauge à zéro : elle redescend doucement pendant `dwellGrace`, et revenir
+  dessus reprend où l'on en était. Sans cela, le tremblement naturel de la
+  main faisait tout recommencer, indéfiniment ;
+- **armement.** Après un clic ou un changement d'écran, le curseur reste
+  inerte pendant `armDelay`. C'est ce qui empêche le menu, en réapparaissant
+  sous le doigt, de lancer aussitôt la carte qui s'y trouve — on quittait un
+  jeu pour en démarrer un autre sans l'avoir demandé ;
+- **la jauge est peinte sur la cible**, pas seulement au bout du doigt :
+  l'anneau du curseur est petit et la main le masque souvent.
+
+Le **pincement** se mesure en part de main — distance pouce-index rapportée à
+la longueur de la paume — et non en pixels. Un seuil absolu dépendait de la
+distance à la caméra : au-delà d'un mètre ou deux, la main occupe si peu
+d'image que le pincement était considéré comme permanent, et la borne validait
+toute seule tout ce que le doigt survolait. Et seul un pincement *commencé
+alors qu'on vise déjà* compte : arriver sur un bouton la main déjà fermée ne
+déclenche rien.
 
 ---
 
@@ -439,7 +469,8 @@ Le découpage suit une règle simple : `core/` ne connaît pas le DOM applicatif
 ## Réglages
 
 Tout est dans `js/core/Config.js` : cadence de l'IA, résolution d'analyse,
-lissage du curseur, durée de validation par survol, compte à rebours photo,
+lissage du curseur, durée et tolérance de validation par survol, rayon
+d'aimantation, délai d'armement, compte à rebours photo,
 débit vidéo, volumes.
 
 Les couleurs vivent à deux endroits qui se répondent : les variables CSS en

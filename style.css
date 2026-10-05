@@ -459,6 +459,10 @@ h1.glitch {
     transition: none;
 }
 
+/* Inerte : l'écran vient de changer, on laisse le temps de le voir */
+.cursor-disarmed .cursor-dot { opacity: 0.45; }
+.cursor-disarmed .ring-bg { stroke: rgba(255, 255, 255, 0.07); }
+
 
 /* =========================================================
    5. MENU PRINCIPAL
@@ -897,7 +901,33 @@ h1.glitch {
 
 
 /* =========================================================
-   8. ACCESSIBILITÉ
+   8. PROGRESSION DU SURVOL
+   ========================================================= */
+
+/**
+ * La jauge de validation, peinte SUR la cible.
+ *
+ * L'anneau du curseur fait 60 px et se trouve au bout du doigt, donc
+ * souvent masqué par la main elle-même. Voir la carte se remplir dit à la
+ * fois ce qui est visé et ce qu'il reste à attendre.
+ *
+ * La règle vit en fin de feuille à dessein : les composants posent leur
+ * fond avec le raccourci `background`, qui remet `background-image` à
+ * zéro. À spécificité égale, c'est la dernière déclaration qui gagne.
+ */
+.is-targeted,
+.card.is-targeted {
+    background-image: linear-gradient(
+        to right,
+        rgba(143, 166, 184, 0.3) 0%,
+        rgba(143, 166, 184, 0.3) calc(var(--dwell, 0) * 100%),
+        transparent calc(var(--dwell, 0) * 100%)
+    );
+}
+
+
+/* =========================================================
+   9. ACCESSIBILITÉ
    ========================================================= */
 
 @media (prefers-reduced-motion: reduce) {

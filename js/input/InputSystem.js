@@ -785,13 +785,21 @@ export class InputSystem {
             if (!tip || !wrist || !middle || !thumb) continue;
 
             if (draw) this.drawHand(lm, display);
+
+            // Le pincement se mesure EN PART DE MAIN, jamais en pixels.
+            // Une main au fond de la pièce occupe deux fois moins d'image :
+            // avec un seuil absolu, elle était considérée comme pincée en
+            // permanence — d'où des validations intempestives dès qu'on
+            // s'éloignait de la caméra.
+            const handScale = Math.hypot(wrist.x - middle.x, wrist.y - middle.y) || 1e-3;
+
             items.push({
                 x: 1 - tip.x,
                 y: tip.y,
                 lm,
                 palmX: 1 - (wrist.x + middle.x) / 2,
                 palmY: (wrist.y + middle.y) / 2,
-                pinchDist: Math.hypot(thumb.x - tip.x, thumb.y - tip.y)
+                pinchDist: Math.hypot(thumb.x - tip.x, thumb.y - tip.y) / handScale
             });
         }
         if (items.length === 0) return;
