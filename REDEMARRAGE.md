@@ -419,34 +419,74 @@ Deux leçons de l'écriture de ces tests :
 
 ---
 
-## 7. La porte Kinect
+## 7. La porte Kinect — ouverte
 
-Une Kinect One (v2) est disponible pour la borne. **Ne rien coder pour elle
-maintenant**, mais ne pas fermer la porte : c'est une raison supplémentaire
-de figer le contrat du joueur (section 3).
+Une Kinect One (v2) est disponible, et le mini PC tourne sous **Windows 11**.
+La voie est donc praticable : le squelette de la v2 n'existe que dans le SDK
+Windows (25 articulations, 6 personnes, 30 Hz, état de main
+ouverte/fermée/lasso), et sous Linux `libfreenect2` n'aurait donné que
+profondeur et couleur, sans squelette.
 
-Ce qu'il faut savoir :
+**Ne rien coder pour elle avant le jalon 4** (section 9). Mais l'existence de
+cette source est la justification principale du contrat du joueur : si le
+contrat tient, la Kinect devient un `VisionSource` de plus, à côté de
+MediaPipe et de la souris, et **aucun jeu n'est à retoucher**.
 
-- Le squelette de la Kinect v2 n'existe que dans le SDK Windows (25
-  articulations, 6 personnes, 30 Hz, état de main ouverte/fermée/lasso). Sous
-  Linux, `libfreenect2` donne profondeur et couleur mais **aucun squelette**.
-  Le système du mini PC est donc décisif et reste à confirmer.
-- Le navigateur ne peut pas parler à la Kinect : WebUSB ne gère pas les
-  transferts isochrones. Il faut un processus local (en C#, le SDK étant
-  natif .NET) qui expose un WebSocket.
-- La Kinect n'est pas une webcam standard : `getUserMedia` ne la voit pas. Le
-  pont doit donc aussi diffuser son flux couleur, réduit en JPEG, pour que
-  squelette et image partagent un seul repère via le `CoordinateMapper` du
-  SDK.
-- Premier obstacle réel : le contrôleur USB 3.0 (Intel et Renesas passent,
-  beaucoup d'ASMedia et de Fresco Logic échouent). Le **Kinect Configuration
-  Verifier** du SDK 2.0 tranche en cinq minutes, avant toute ligne de code.
+### Ce que la Kinect apporterait
 
-Si cette source arrive un jour, elle devient un `VisionSource` de plus à côté
-de MediaPipe et de la souris. **Quinze des dix-sept jeux ne lisent que
-`indexTip`, `handCenter`, `isClicking` et `poseLandmarks`** — tout ce que la
-Kinect fournit nativement. Ils tourneraient sans aucune inférence. C'est la
-meilleure justification du contrat : il n'y aurait aucun jeu à retoucher.
+**Quinze des dix-sept jeux ne lisent que `indexTip`, `handCenter`,
+`isClicking` et `poseLandmarks`** — tout ce que la Kinect fournit
+nativement, y compris l'état de main qui remplacerait le pincement mesuré en
+2D. Ces quinze jeux tourneraient **sans aucune inférence MediaPipe**. Seuls
+Grimaces et Noisettes auraient encore besoin du maillage facial.
+
+S'y ajoutent l'identité de six personnes suivie nativement (la machinerie
+d'ancrage par proximité devient inutile), de vraies orientations
+d'articulations en 3D pour Statue, et le pointage par rayon épaule→main, bien
+plus naturel à deux mètres qu'une recopie de la position de la main.
+
+### Statut réel sous Windows 11, à décembre 2026
+
+Le SDK 2.0 **n'a jamais été certifié pour Windows 11** — la page de
+téléchargement ne mentionne que Windows 10, même après sa republication en
+juillet 2024. Mais il fonctionne en pratique : des utilisateurs rapportent
+une installation propre réussie sous Windows 11 26H2, et un rapport d'octobre
+2026 confirme la détection du capteur ainsi que **profondeur et squelette
+fonctionnels** sous Windows 11 x64.
+
+Deux obstacles connus, à anticiper :
+
+1. **Échecs de connexion USB** — le correctif rapporté par plusieurs
+   utilisateurs est de désactiver les *améliorations audio* (« Audio
+   Enhancements ») du microphone Kinect dans les paramètres de son. Contre-
+   intuitif, mais c'est le remède qui revient le plus souvent.
+2. **Le flux couleur n'apparaît pas comme webcam standard.** Confirmé : des
+   utilisateurs voient le capteur fonctionner dans Kinect Studio sans pouvoir
+   l'exposer à `getUserMedia`, Windows conservant le pilote du SDK au lieu du
+   pilote UVC de 2018. **Ce n'est donc pas un contournement mais la seule
+   voie** : le pont doit diffuser lui-même le flux couleur, réduit en JPEG,
+   ce qui a de toute façon l'avantage de faire partager un unique repère au
+   squelette et à l'image via le `CoordinateMapper` du SDK.
+
+### Ordre des vérifications, avant toute ligne de code
+
+1. Installer **uniquement** le Kinect for Windows SDK 2.0 (installation
+   propre : les rapports de réussite insistent sur l'absence d'autres
+   paquets Kinect).
+2. Lancer le **Kinect Configuration Verifier** : il teste le contrôleur USB,
+   la bande passante réelle et le GPU. C'est le juge de paix, en cinq
+   minutes.
+3. Si l'USB échoue : désactiver les améliorations audio du micro Kinect, puis
+   réessayer. Le capteur exige un contrôleur USB 3.0 pour lui seul (Intel et
+   Renesas passent, beaucoup d'ASMedia et de Fresco Logic échouent) et une
+   carte compatible DirectX 11.
+4. Ouvrir l'exemple *Body Basics*, reculer à 2,5 m. Squelette propre = feu
+   vert.
+
+Et le rappel qui conditionne l'architecture : le navigateur ne peut pas
+parler à la Kinect, WebUSB ne gérant pas les transferts isochrones. Il faut
+un processus local — en **C#**, le SDK étant natif .NET — qui expose un
+WebSocket à 30 Hz.
 
 ---
 
@@ -514,18 +554,54 @@ Chaque jalon est vérifiable avant de passer au suivant.
 
 ---
 
-## 11. Ce qui reste à décider
+## 11. Décisions actées et plan de portage
 
-Trois questions ouvertes, à trancher avec le propriétaire du projet avant ou
-pendant le jalon 1 :
+**Les jeux sont portés, pas réécrits.** Ils représentent le gros du travail
+et ils sont sains. Les dix-sept fichiers sont repris tels quels et adaptés au
+nouveau contrat.
 
-1. **Reprendre ou réécrire les jeux ?** Les dix-sept jeux actuels sont
-   corrects et représentent le gros du travail. Les porter sur le nouveau
-   contrat est mécanique ; les réécrire serait du gâchis. Recommandation :
-   porter.
-2. **Quel système sur le mini PC ?** Décisif pour la Kinect (section 7), et
-   accessoirement pour savoir si le WebGL logiciel est une fatalité.
-3. **La borne doit-elle rester une simple page web ?** Si oui, la Kinect est
-   hors jeu et GitHub Pages reste le mode de déploiement unique. Si on
-   accepte un processus local, la Kinect devient possible — mais la borne
-   cesse d'être « j'ouvre une URL et je joue ».
+**Le mini PC tourne sous Windows 11**, donc la Kinect reste au programme
+(section 7) — et le WebGL logiciel de cette machine est bien une fatalité
+matérielle, d'où l'importance du choix automatique de délégué (piège 5.4).
+
+**La question « page web ou processus local » ne se pose pas :** c'est les
+deux, par construction. GitHub Pages reste la version webcam, autonome et
+sans installation ; la borne du salon ajoute le pont Kinect en local. C'est
+exactement ce que le contrat du joueur permet — une source de plus, aucun jeu
+modifié. Si le contrat ne permettait pas ça, il serait mal conçu.
+
+### Ampleur réelle du portage, mesurée sur le dépôt
+
+Le portage est **estimable et petit**. Trois catégories, rien d'autre :
+
+| À faire | Ampleur | Nature |
+|---|---|---|
+| Renommer `this.game` en `this.engine` | **300 occurrences dans 22 fichiers** | Purement mécanique, un `sed` par fichier. |
+| Supprimer les lectures de landmarks normalisés | **9 appels dans 6 jeux** | Le vrai travail. Voir ci-dessous. |
+| Retirer le miroir du code des jeux | **2 endroits** | `NutsGame.js:117` et `faceMask.js:33` appliquent `1 - x` eux-mêmes. |
+
+Les six jeux qui lisent encore du normalisé, via `player.pose.raw` ou
+`player.face.raw` : **FlappySquat, GrimaceRush, LaserDodge, NeonInvaders,
+NutsGame, RedLight**. Sous le nouveau contrat, ils reçoivent
+`poseLandmarks` / `faceLandmarks` **déjà convertis en pixels écran et
+démiroités** ; leurs conversions internes disparaissent au lieu d'être
+réécrites. Le code net devrait diminuer.
+
+Deux observations qui confirment que le contrat est le bon découpage :
+
+- **`shared.js` n'a rien à changer.** `pointerOf()` et `palmOf()` abstraient
+  déjà exactement ce que le contrat formalise. C'est la preuve que
+  l'abstraction était juste — elle n'avait simplement pas été appliquée
+  partout.
+- **`FlappySquat` lit déjà `inputPlayer.poseLandmarks || inputPlayer.pose.raw`.**
+  Le champ du nouveau contrat existe donc en partie, avec un repli vers
+  l'ancien. Le portage consiste surtout à supprimer la branche de droite dans
+  tout le projet.
+
+### Où porter dans l'ordre de construction
+
+Les trois jeux du jalon 4 (section 9) sont choisis parmi les cas difficiles,
+pas les faciles : **un jeu à la main** (Fil électrique), **un jeu corps
+entier qui lit des landmarks bruts** (RedLight ou NeonInvaders) et **un jeu
+de visage** (Noisettes, qui portait le bug du masque). Si le contrat survit à
+ces trois-là, les quatorze autres suivent sans surprise.
