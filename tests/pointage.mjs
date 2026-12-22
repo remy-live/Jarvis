@@ -118,6 +118,50 @@ console.log(`✓ masque collé à la tête (${releve.maintenues} trames maintenu
 
 
 /* ------------------------------------------------------------------
+   LE POINTAGE NE DOIT PAS VACILLER ENTRE DEUX MAINS LEVÉES
+
+   « Je peux avoir deux curseurs P1. » La page n'en dessine qu'un par
+   image : il alternait donc entre les deux mains, et le lissage, qui ne
+   suit pas un va-et-vient à soixante hertz, se posait entre elles — d'où
+   « un cercle au tiers et l'autre aux deux tiers de la ligne entre les
+   deux mains ».
+
+   La marge d'hystérésis était inversée : elle exigeait de la main en
+   place qu'elle soit PLUS HAUTE que sa rivale pour garder le pointage.
+   À hauteurs égales la condition échouait, et comme la marge change de
+   signe avec le camp, le pointage repartait aussitôt : une bascule par
+   image, par construction et non par tremblement.
+
+   Exige le faux pont avec MAINS_EGALES=1.
+   ------------------------------------------------------------------ */
+{
+    const r = await page.evaluate(async () => {
+        const l = window.labo;
+        let bascules = 0; let precedent = null;
+        const xs = [];
+        for (let i = 0; i < 200; i++) {
+            const side = l.inputs.kinect?._buffers?.[0]?.side ?? null;
+            if (side && precedent && side !== precedent) bascules++;
+            if (side) precedent = side;
+            const j = l.inputs.players?.[0];
+            if (j?.detected && Number.isFinite(j.x)) xs.push(j.x);
+            await new Promise((res) => setTimeout(res, 20));
+        }
+        let saut = 0;
+        for (let i = 1; i < xs.length; i++) saut = Math.max(saut, Math.abs(xs[i] - xs[i - 1]));
+        return { bascules, saut, mesures: xs.length };
+    });
+
+    if (r.mesures < 100) throw new Error(`${r.mesures} mesures seulement`);
+    if (r.bascules > 3) {
+        throw new Error(`${r.bascules} bascules de main en quatre secondes `
+            + `(saut max ${r.saut.toFixed(0)} px) : le pointage vacille`);
+    }
+    console.log(`✓ pointage stable mains à hauteur égale `
+        + `(${r.bascules} bascules, saut max ${r.saut.toFixed(0)} px)`);
+}
+
+/* ------------------------------------------------------------------
    UN POINT DE VISAGE ABERRANT NE DOIT PAS EMPORTER LE MASQUE
 
    « Les points verts de la bouche restent à la bonne place, les autres se

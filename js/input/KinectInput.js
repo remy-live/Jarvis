@@ -135,6 +135,16 @@ function mediane(fenetre, valeur, taille) {
  */
 const HAND_SWITCH_MARGIN = 0.03;
 
+/**
+ * Durée pendant laquelle le prétendant doit tenir son avance avant de
+ * ravir le pointage, en SECONDES — `sample` reçoit son dt ainsi.
+ *
+ * Un quart de seconde : au-dessus de tout tremblement, et bien en dessous
+ * du temps qu'on met à changer de main volontairement. Le pointage se
+ * transmet donc sans qu'on le sente, et ne vacille plus.
+ */
+const HAND_SWITCH_DELAY = 0.25;
+
 function newFaceFilters() {
     return {
         cx: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
@@ -211,6 +221,8 @@ export class KinectInput {
             ancreTete: null,
             dernierPointage: null,
             spansRetenus: [],
+            candidat: null,
+            depuis: 0,
             side: null,
             spans: [],
             ratios: []
@@ -345,6 +357,8 @@ export class KinectInput {
             this._buffers[free].faceFrame = newFaceFilters();
             this._buffers[free].poseFilters = [];
             this._buffers[free].side = null;
+            this._buffers[free].candidat = null;
+            this._buffers[free].depuis = 0;
             this._buffers[free].ancreTete = null;
             this._buffers[free].dernierPointage = null;
             this._buffers[free].spansRetenus = [];
@@ -393,9 +407,8 @@ export class KinectInput {
            droite obligerait les gauchers à se contorsionner. */
         const left = this._handOf(joints, 'Left', body.handLeft);
         const right = this._handOf(joints, 'Right', body.handRight);
-        const choix = pickHigher(left, right, buffer.side);
+        const choix = pickHigher(left, right, buffer, dt);
         const hand = choix.hand;
-        buffer.side = choix.side;
 
         const visage = this._faceOf(body, buffer, dt);
 
@@ -731,15 +744,61 @@ export class KinectInput {
  * @param {string|null} current - le côté retenu à l'image précédente
  * @returns {{hand: object|null, side: string|null}}
  */
-function pickHigher(a, b, current) {
-    if (!a) return { hand: b, side: b ? 'right' : null };
-    if (!b) return { hand: a, side: 'left' };
+/**
+ * Choix de la main de pointage, avec DEUX hystérésis.
+ *
+ * L'avance en hauteur ne suffit pas. Deux mains levées à la même hauteur
+ * — « haut les mains », le geste le plus naturel devant une borne — se
+ * tiennent à quelques pixels l'une de l'autre, et le moindre tremblement
+ * du capteur fait franchir la marge dans un sens puis dans l'autre. Le
+ * pointage alternait alors d'une image à l'autre, et le lissage, qui ne
+ * peut pas suivre un va-et-vient à soixante hertz, se posait ENTRE les
+ * deux mains : l'œil y voyait deux curseurs, « un au tiers et l'autre aux
+ * deux tiers de la ligne entre les deux mains ».
+ *
+ * Le prétendant doit donc aussi tenir son avance un quart de seconde. Un
+ * geste voulu la tient sans effort ; un tremblement, jamais.
+ */
+function pickHigher(a, b, etat, dt) {
+    const fige = (side, hand) => {
+        etat.side = side; etat.candidat = null; etat.depuis = 0;
+        return { hand, side };
+    };
 
-    const marge = current === 'left' ? -HAND_SWITCH_MARGIN
-        : current === 'right' ? HAND_SWITCH_MARGIN : 0;
+    if (!a) return fige(b ? 'right' : null, b);
+    if (!b) return fige('left', a);
 
-    const gauche = a.tip.y - marge <= b.tip.y;
-    return gauche ? { hand: a, side: 'left' } : { hand: b, side: 'right' };
+    // LA MARGE PROTÈGE LA MAIN EN PLACE, elle ne la pénalise pas.
+    //
+    // Le signe était inversé : quand la gauche pointait, il lui fallait
+    // être TROIS POUR CENT PLUS HAUTE que la droite pour garder le
+    // pointage. À hauteurs égales — « haut les mains » — la condition
+    // échouait, la droite prenait la main, et la marge, qui change de signe
+    // avec le camp, la lui reprenait aussitôt. Le pointage basculait à
+    // CHAQUE IMAGE, par construction et non par tremblement.
+    //
+    // Désormais la main en place conserve le pointage même en se laissant
+    // descendre de trois pour cent ; le prétendant doit la dépasser d'autant.
+    const marge = etat.side === 'left' ? HAND_SWITCH_MARGIN
+        : etat.side === 'right' ? -HAND_SWITCH_MARGIN : 0;
+    const voulu = a.tip.y <= b.tip.y + marge ? 'left' : 'right';
+
+    if (!etat.side) return fige(voulu, voulu === 'left' ? a : b);
+
+    if (voulu === etat.side) {
+        etat.candidat = null;
+        etat.depuis = 0;
+    } else {
+        // Une candidature interrompue repart de zéro : seule une avance
+        // CONTINUE vaut décision.
+        if (etat.candidat !== voulu) { etat.candidat = voulu; etat.depuis = 0; }
+        etat.depuis += dt;
+        if (etat.depuis >= HAND_SWITCH_DELAY) {
+            return fige(voulu, voulu === 'left' ? a : b);
+        }
+    }
+
+    return { hand: etat.side === 'left' ? a : b, side: etat.side };
 }
 
 function makePoints(count) {

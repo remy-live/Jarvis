@@ -105,6 +105,10 @@ const COU_INSTABLE = process.env.COU_INSTABLE === '1';
 // qui donne le centre du masque, tout ce qui en depend part dans le coin.
 const NEZ_INVALIDE = process.env.NEZ_INVALIDE === '1';
 
+// « Haut les mains » : les deux mains a la meme hauteur, a un tremblement
+// pres. C'est le cas ou l'hysteresis spatiale seule lache.
+const MAINS_EGALES = process.env.MAINS_EGALES === '1';
+
 const TILT_DEG = 12;
 
 /**
@@ -177,6 +181,19 @@ function frame(time) {
     // Une main qui disparaît une seconde sur trois : c'est le cas réel
     // quand elle sort du champ ou passe derrière le corps. Sans cela, on
     // ne peut pas éprouver ce que devient le pointeur à ce moment-là.
+    if (MAINS_EGALES) {
+        // Memes hauteurs, bruit de +/- 1 % : sous la marge de 3 %, donc
+        // aucune bascule ne devrait etre decidee.
+        const h = 0.28;
+        const bruit = () => (Math.random() - 0.5) * 0.02;
+        for (const cote of ['Left', 'Right']) {
+            for (const nom of ['handTip', 'hand', 'wrist', 'thumb']) {
+                const clef = nom + cote;
+                if (squelette[clef]) squelette[clef] = { ...squelette[clef], ny: h + bruit() };
+            }
+        }
+    }
+
     if (COU_INSTABLE && Math.floor(time * 2) % 7 === 3) {
         // Cou remonté vers le haut du cadre : la distance tête-cou triple.
         if (squelette.neck) squelette.neck = { ...squelette.neck, ny: 0.05 };
