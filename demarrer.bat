@@ -17,7 +17,37 @@ rem  demarrage et s'en passe s'il ne repond pas encore. Le pont
 rem  part donc en premier, et la page n'est ouverte qu'apres.
 rem ============================================================
 
-cd /d "%~dp0"
+rem ---------- Trouver le depot ----------
+rem Le script marche depuis le depot (double-clic) comme depuis le dossier
+rem Telechargements : on cherche le projet, on ne suppose pas qu'il est a
+rem cote. Pour un dossier different, posez JARVIS_DIR avant d'appeler.
+set "RACINE="
+if exist "%~dp0scripts\serve.mjs" set "RACINE=%~dp0"
+if not defined RACINE if defined JARVIS_DIR if exist "%JARVIS_DIR%\scripts\serve.mjs" set "RACINE=%JARVIS_DIR%\"
+if not defined RACINE if exist "C:\jarvis\scripts\serve.mjs" set "RACINE=C:\jarvis\"
+if not defined RACINE if exist "%USERPROFILE%\jarvis\scripts\serve.mjs" set "RACINE=%USERPROFILE%\jarvis\"
+if not defined RACINE if exist "%USERPROFILE%\Jarvis\scripts\serve.mjs" set "RACINE=%USERPROFILE%\Jarvis\"
+
+if not defined RACINE (
+    echo.
+    echo  Projet JARVIS introuvable.
+    echo.
+    echo  Cherche dans :
+    echo    - le dossier de ce fichier : %~dp0
+    echo    - C:\jarvis
+    echo    - %USERPROFILE%\jarvis
+    echo.
+    echo  Si le projet est ailleurs, lancez :
+    echo    set JARVIS_DIR=D:\chemin\vers\jarvis
+    echo    %~nx0
+    echo.
+    pause
+    exit /b 1
+)
+
+cd /d "%RACINE%"
+echo.
+echo  Projet : %CD%
 
 set PORT_WEB=8000
 set PORT_PONT=8181
@@ -65,13 +95,13 @@ if errorlevel 1 (
 rem ---------- 3. Pont puis serveur ----------
 echo  [3/4] Lancement du pont Kinect...
 if exist "bridge\KinectBridge\KinectBridge.csproj" (
-    start "JARVIS - pont Kinect" cmd /k "cd /d "%~dp0bridge\KinectBridge" && dotnet run"
+    start "JARVIS - pont Kinect" cmd /k "cd /d "%RACINE%bridge\KinectBridge" && dotnet run"
 ) else (
     echo  Pont introuvable : dossier bridge\KinectBridge absent.
 )
 
 echo  [4/4] Lancement du serveur...
-start "JARVIS - serveur" cmd /k "cd /d "%~dp0" && npm start"
+start "JARVIS - serveur" cmd /k "cd /d "%RACINE%" && npm start"
 
 rem ---------- 4. Attendre le pont, puis ouvrir ----------
 rem Le pont se recompile apres un git pull : inutile d'ouvrir la page
