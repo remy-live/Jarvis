@@ -108,6 +108,23 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
     </section>
 
     <section>
+        <h2>Épreuve d'endurance</h2>
+        <div class="bascules">
+            <button id="endurance">lancer 60 s de charge continue</button>
+            <button id="arreter-endurance" disabled>arrêter</button>
+        </div>
+        <canvas id="courbe" width="600" height="150"></canvas>
+        <table id="t-endurance"></table>
+        <p class="note">
+            Un seul modèle tourne en continu et son coût est relevé par
+            tranches de cinq secondes. Si le coût monte puis se stabilise plus
+            haut, la machine se bride sous charge — thermique ou plan
+            d'alimentation. S'il reste plat, elle est simplement lente, et il
+            n'y a rien à récupérer de ce côté.
+        </p>
+    </section>
+
+    <section>
         <h2>Mains</h2>
         <table id="t-mains"></table>
     </section>
@@ -410,6 +427,13 @@ function majTableaux(joueur) {
             ? `${retenu.delegate} (GPU ${retenu.gpu?.toFixed(0) ?? '—'} · CPU ${retenu.cpu?.toFixed(0) ?? '—'} ms)`
             : 'jamais mesuré', retenu ? 'ok' : 'att'],
         ['carte graphique', d.renderer || '—'],
+        // Sans SharedArrayBuffer, le runtime WASM de MediaPipe tourne sur un
+        // seul fil quel que soit le nombre de cœurs. Une page servie par
+        // GitHub Pages ne peut pas lever cette limite.
+        ['fils WASM', window.crossOriginIsolated
+            ? `possibles (${navigator.hardwareConcurrency} cœurs)`
+            : 'un seul (page non isolée)',
+            window.crossOriginIsolated ? 'ok' : 'att'],
         ['coût mains', cout('hand')],
         ['coût pose', cout('pose')],
         ['coût visage', cout('face')],
@@ -471,6 +495,148 @@ function majTableaux(joueur) {
             ? 'Flux webcam, points fournis par MediaPipe.'
             : 'Aucune source : souris et clavier.';
 }
+
+// -------------------------------------------------------- endurance
+// Une machine qui se bride sous charge commence vite et ralentit. Un seul
+// relevé ne peut pas le dire : il faut tenir la charge et regarder dériver.
+// Comparer deux relevés pris dans des régimes différents — un jeu, puis un
+// banc d'essai — ne le dit pas non plus, c'est comparer deux choses.
+const TRANCHE_MS = 5000;
+const DUREE_MS = 60000;
+
+let endurance = null;
+
+function dessinerCourbe(tranches) {
+    const c = $('courbe');
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    const valeurs = tranches.filter((t) => t.ms !== null).map((t) => t.ms);
+    if (valeurs.length < 2) return;
+
+    const haut = Math.max(...valeurs) * 1.15;
+    const large = c.width / Math.max(1, DUREE_MS / TRANCHE_MS - 1);
+
+    // Repère : la toute première tranche, pour lire la dérive d'un coup d'œil.
+    const base = valeurs[0];
+    g.strokeStyle = '#1d3550';
+    g.setLineDash([4, 4]);
+    g.beginPath();
+    g.moveTo(0, c.height - (base / haut) * c.height);
+    g.lineTo(c.width, c.height - (base / haut) * c.height);
+    g.stroke();
+    g.setLineDash([]);
+
+    g.strokeStyle = '#00e5ff';
+    g.lineWidth = 2;
+    g.beginPath();
+    tranches.forEach((t, i) => {
+        if (t.ms === null) return;
+        const x = i * large;
+        const y = c.height - (t.ms / haut) * c.height;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.stroke();
+
+    g.fillStyle = '#5d7795';
+    g.font = '10px monospace';
+    g.fillText(`${haut.toFixed(0)} ms`, 4, 12);
+    g.fillText(`${base.toFixed(0)} ms (départ)`, 4, c.height - (base / haut) * c.height - 4);
+}
+
+function rendreEndurance() {
+    if (!endurance) {
+        remplir($('t-endurance'), [['état', 'jamais lancée', 'att']]);
+        return;
+    }
+    const faites = endurance.tranches.filter((t) => t.ms !== null);
+    const debut = faites.slice(0, 2);
+    const fin = faites.slice(-2);
+    const moyenne = (liste) => liste.reduce((s, t) => s + t.ms, 0) / (liste.length || 1);
+
+    const lignes = [
+        ['modèle sous charge', 'mains'],
+        ['temps écoulé', `${(endurance.ecoule / 1000).toFixed(0)} s sur ${DUREE_MS / 1000} s`],
+        ['tranches relevées', `${faites.length}`],
+        ['inférences', `${endurance.inferences}`]
+    ];
+
+    if (faites.length >= 4) {
+        const d = moyenne(debut); const f = moyenne(fin);
+        const derive = ((f - d) / d) * 100;
+        lignes.push(['début (10 premières s)', `${d.toFixed(1)} ms`]);
+        lignes.push(['fin (10 dernières s)', `${f.toFixed(1)} ms`]);
+        lignes.push(['dérive', `${derive >= 0 ? '+' : ''}${derive.toFixed(0)} %`,
+            derive > 25 ? 'ko' : 'ok']);
+        if (endurance.fini) {
+            lignes.push(['verdict', derive > 25
+                ? 'la machine ralentit sous charge'
+                : 'pas de bridage observé', derive > 25 ? 'ko' : 'ok']);
+        }
+    } else if (!faites.length && endurance.ecoule > TRANCHE_MS * 2) {
+        lignes.push(['⚠', 'aucune inférence : la source ne fait pas tourner MediaPipe', 'ko']);
+    }
+
+    remplir($('t-endurance'), lignes);
+    dessinerCourbe(endurance.tranches);
+}
+
+async function lancerEndurance() {
+    if (inputs.mode !== 'vision') {
+        journal('endurance : bascule sur la webcam, la Kinect ne fait aucune inférence');
+        $('source').value = 'webcam';
+        choixSource = 'webcam';
+        await relancer();
+        if (inputs.mode !== 'vision') {
+            journal('endurance annulée : pas de webcam disponible');
+            return;
+        }
+    }
+
+    const avant = {
+        hands: inputs.enableHands, face: inputs.enableFace, pose: inputs.enablePose
+    };
+    // Un seul modèle : le worker alterne les modèles actifs, et une charge
+    // partagée à trois diluerait justement ce qu'on cherche à voir.
+    inputs.setActiveTrackers({ hands: true, face: false, pose: false });
+    inputs.resetMeasures();
+
+    endurance = { tranches: [], ecoule: 0, inferences: 0, fini: false };
+    $('endurance').disabled = true;
+    $('arreter-endurance').disabled = false;
+    journal(`endurance : ${DUREE_MS / 1000} s de charge continue sur le modèle des mains`);
+
+    let coutVu = 0; let echantillonsVus = 0;
+    const depart = performance.now();
+
+    const minuteur = setInterval(() => {
+        const d = inputs.diagnostics;
+        const cout = d.cost.hand; const n = d.samples.hand;
+        const dn = n - echantillonsVus;
+        endurance.tranches.push({ ms: dn > 0 ? (cout - coutVu) / dn : null });
+        coutVu = cout; echantillonsVus = n;
+        endurance.inferences = n;
+        endurance.ecoule = performance.now() - depart;
+        rendreEndurance();
+
+        if (endurance.ecoule >= DUREE_MS) terminer();
+    }, TRANCHE_MS);
+
+    function terminer() {
+        clearInterval(minuteur);
+        endurance.fini = true;
+        inputs.setActiveTrackers(avant);
+        $('endurance').disabled = false;
+        $('arreter-endurance').disabled = true;
+        rendreEndurance();
+        const faites = endurance.tranches.filter((t) => t.ms !== null);
+        journal(`endurance terminée : ${faites.length} tranches, ${endurance.inferences} inférences`);
+    }
+
+    $('arreter-endurance').onclick = terminer;
+}
+
+$('endurance').onclick = lancerEndurance;
+rendreEndurance();
 
 // ------------------------------------------------------------ commandes
 for (const bouton of document.querySelectorAll('[data-couche]')) {

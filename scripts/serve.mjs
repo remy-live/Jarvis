@@ -62,7 +62,16 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
             'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
             'Content-Length': info.size,
-            'Cache-Control': 'no-cache'
+            'Cache-Control': 'no-cache',
+            // Sans ces deux en-têtes, le navigateur refuse SharedArrayBuffer,
+            // et sans SharedArrayBuffer le runtime WASM de MediaPipe tourne
+            // sur un seul fil — quel que soit le nombre de cœurs. Les modèles
+            // et le WASM étant servis depuis ce dossier, les exiger ne coûte
+            // rien ici. (Une page servie par GitHub Pages ne peut pas les
+            // envoyer : elle restera mono-fil.)
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'require-corp',
+            'Cross-Origin-Resource-Policy': 'same-origin'
         });
         createReadStream(filePath).pipe(res);
     } catch (error) {
