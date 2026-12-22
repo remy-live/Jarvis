@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Cible .NET Framework 4.8, et non .NET 8.
+
+    Microsoft.Kinect.dll est un assemblage .NET Framework, livré avec un SDK
+    arrêté en 2015. Le référencer depuis .NET 8 relève de la compatibilité
+    descendante, non garantie ; 4.8 le consomme nativement, sans surcouche.
+    Le runtime 4.8 est livré avec Windows 11 : rien à installer côté borne.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>KinectBridge</AssemblyName>
+    <RootNamespace>KinectBridge</RootNamespace>
+
+    <!-- Le runtime natif de la Kinect est 64 bits : on ne laisse pas
+         MSBuild produire un exécutable 32 bits par défaut. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <!-- Le SDK 2.0 pose la variable d'environnement KINECTSDK20_DIR, qui se
+       termine par une barre oblique inverse. On garde un chemin de repli
+       pour une installation où elle n'aurait pas été posée. -->
+  <PropertyGroup>
+    <KinectAssemblies Condition="'$(KINECTSDK20_DIR)' != ''">$(KINECTSDK20_DIR)Assemblies\</KinectAssemblies>
+    <KinectAssemblies Condition="'$(KinectAssemblies)' == ''">C:\Program Files\Microsoft SDKs\Kinect\v2.0_1409\Assemblies\</KinectAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.Kinect">
+      <HintPath>$(KinectAssemblies)Microsoft.Kinect.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Message lisible si le SDK n'est pas là, plutôt qu'une erreur de
+       référence introuvable à déchiffrer. -->
+  <Target Name="VerifierSdkKinect" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(KinectAssemblies)Microsoft.Kinect.dll')"
+           Text="Microsoft.Kinect.dll introuvable sous $(KinectAssemblies). Installez le Kinect for Windows SDK 2.0." />
+  </Target>
+
+</Project>
