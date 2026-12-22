@@ -53,9 +53,27 @@ try {
     if (mode !== 'kinect') throw new Error(`mode « ${mode} » au lieu de « kinect »`);
     console.log('✓ mode kinect retenu devant la webcam');
 
-    // Le menu ne demande que les mains. On réclame pose et visage comme le
-    // ferait un jeu de pose : c'est aussi la façon de vérifier qu'activer
-    // le visage n'en fabrique pas un là où le pont n'en envoie pas.
+    // ON QUITTE LE MENU AVANT DE POSER LES DÉTECTEURS.
+    //
+    // Le menu se pilote à la main depuis qu'il a une boucle `update` : une
+    // main qui s'attarde sur une carte lance le jeu, et le `setup` de ce jeu
+    // redéclare les détecteurs, effaçant ceux que cette épreuve venait de
+    // demander. La main de synthèse du faux pont passe sur la grille et
+    // ralentit aux extrémités de sa course, ce qui suffisait : l'épreuve
+    // échouait une fois sur deux, sur « poseLandmarks absent », sans que
+    // l'entrée Kinect y soit pour rien.
+    //
+    // Un jeu quelconque fait l'affaire — on y réclame ensuite les trois
+    // familles, comme le ferait un jeu de pose. C'est aussi la façon de
+    // vérifier qu'activer le visage n'en fabrique pas un là où le pont n'en
+    // envoie pas.
+    await page.evaluate(() => {
+        const jeux = window.jarvis.engine.registry.getPlayable();
+        window.jarvis.engine.loadGame((jeux.find((g) => g.id !== 'menu_holo') || jeux[0]).id);
+    });
+    await page.waitForFunction(() => window.jarvis.engine.currentState
+        && window.jarvis.engine.currentState.id !== 'menu_holo', null, { timeout: 20000 });
+
     await page.evaluate(() => window.jarvis.inputs.setActiveTrackers({
         hands: true, pose: true, face: true
     }));

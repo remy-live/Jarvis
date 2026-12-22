@@ -5,6 +5,15 @@ import { THEME, alpha, playerColor } from '../core/Theme.js';
 import { pointerOf, drawMessage, drawScoreBar, drawGauge, Particles } from './shared.js';
 
 const ROUND_TIME = 45;
+/**
+ * Sillage du pointeur : durée gardée, et nombre de positions.
+ *
+ * Trois dixièmes de seconde couvrent le temps de fermer la main plus le
+ * retard du capteur, sans remonter à une bulle qu'on ne visait plus.
+ */
+const SILLAGE_S = 0.3;
+const SILLAGE_MAX = 24;
+
 const COMBO_WINDOW = 1.6;   // secondes pour enchaîner sans perdre le combo
 
 const KINDS = [
@@ -49,6 +58,7 @@ export class BubblePop extends Game {
         this.nextId = 1;
 
         this.players = [0, 1].map((id) => ({
+            sillage: [],
             id,
             score: 0,
             combo: 0,
@@ -144,16 +154,42 @@ export class BubblePop extends Game {
                 return;
             }
 
+            // SILLAGE DU POINTEUR.
+            //
+            // Fermer la main DÉPLACE le bout du doigt : au moment où le
+            // pincement est reconnu — et la Kinect le reconnaît sur l'image
+            // de profondeur, avec son propre retard — le pointeur a déjà
+            // quitté la bulle qu'on visait. « On a du mal à les pincer. »
+            //
+            // On garde donc les positions des dernières fractions de seconde
+            // et on essaie la plus récente d'abord. Ce n'est pas une
+            // tolérance accordée au joueur : c'est la bulle qu'il visait
+            // vraiment quand il a commencé à fermer la main.
+            const pointer = pointerOf(input);
+            if (pointer) {
+                player.sillage.push({ x: pointer.x, y: pointer.y, t: 0 });
+                if (player.sillage.length > SILLAGE_MAX) player.sillage.shift();
+            }
+            for (const trace of player.sillage) trace.t += dt;
+
             const pinching = input.isClicking === true;
             const justPinched = pinching && !player.wasPinching;
             player.wasPinching = pinching;
             if (!justPinched) return;
 
-            const pointer = pointerOf(input);
-            if (pointer) this._popAt(player, pointer);
+            for (let i = player.sillage.length - 1; i >= 0; i--) {
+                const trace = player.sillage[i];
+                if (trace.t > SILLAGE_S) break;      // trop ancienne
+                if (this._popAt(player, trace)) { player.sillage.length = 0; return; }
+            }
+
+            // Aucune des positions récentes ne tombait sur une bulle.
+            player.combo = 0;
+            player.comboTimer = 0;
         });
     }
 
+    /** @returns {boolean} vrai si une bulle a éclaté. */
     _popAt(player, pointer) {
         // La bulle la plus proche du doigt, si le pincement tombe dessus
         let target = null;
@@ -168,11 +204,9 @@ export class BubblePop extends Game {
             }
         }
 
-        if (!target) {
-            player.combo = 0;
-            player.comboTimer = 0;
-            return;
-        }
+        // Le ratage n'est pas décidé ici : l'appelant essaie plusieurs
+        // positions du sillage, et seule la dernière vaut échec.
+        if (!target) return false;
 
         target.popped = 0.18;
 
@@ -191,6 +225,7 @@ export class BubblePop extends Game {
 
         this.particles.spawn(target.x, target.y, target.kind.color,
             { count: 14, speed: 260, size: 4, life: 0.55 });
+        return true;
     }
 
     _finish() {

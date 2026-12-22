@@ -189,6 +189,39 @@ const fps = await page.evaluate(() => {
 if (fps < 20) throw new Error(`la page ne tient que ${fps} images/s après les relances`);
 console.log(`✓ la page tient ${fps} images/s après les relances`);
 
+// --- 2 quater. Les calques commandent les modèles, pas seulement le tracé ---
+// Avec trois modèles actifs, le travailleur n'en lance qu'un par image : chacun
+// ne voit qu'une image sur trois. Couper une famille doit lui rendre son
+// rythme, donc arrêter réellement son modèle.
+const avantCoupure = await page.evaluate(() => ({
+    face: window.labo.inputs.enableFace,
+    pose: window.labo.inputs.enablePose,
+    hands: window.labo.inputs.enableHands
+}));
+if (!avantCoupure.face || !avantCoupure.pose || !avantCoupure.hands) {
+    throw new Error(`le laboratoire ne demande pas les trois modèles : `
+        + JSON.stringify(avantCoupure));
+}
+
+await page.click('[data-couche="face"]');
+await page.waitForTimeout(400);
+const apresCoupure = await page.evaluate(() => ({
+    face: window.labo.inputs.enableFace,
+    pose: window.labo.inputs.enablePose
+}));
+if (apresCoupure.face !== false) {
+    throw new Error("éteindre le calque visage n'arrête pas son modèle");
+}
+if (apresCoupure.pose !== true) throw new Error('couper le visage a emporté la pose');
+console.log('✓ couper un calque arrête bien son modèle');
+
+await page.click('[data-couche="face"]');
+await page.waitForTimeout(400);
+if (!await page.evaluate(() => window.labo.inputs.enableFace)) {
+    throw new Error('rallumer le calque visage ne relance pas son modèle');
+}
+console.log('✓ le rallumer le relance');
+
 // --- 3. La profondeur est bien dessinée, pas seulement reçue ---
 const profondeurDessinee = await page.evaluate(() => {
     const c = document.getElementById('profondeur');

@@ -932,11 +932,37 @@ function majBandeau() {
 }
 
 // ------------------------------------------------------------ commandes
+// LES CALQUES COMMANDENT AUSSI LES MODÈLES.
+//
+// Éteindre « visage » n'arrêtait que son tracé : le modèle continuait de
+// tourner. Or le travailleur ne lance QU'UN modèle par image, à tour de
+// rôle : avec trois modèles actifs, chacun ne voit qu'une image sur trois,
+// soit environ deux par seconde sur cette machine. MediaPipe perd alors le
+// suivi d'une inférence à l'autre et doit tout redétecter, ce qui est son
+// chemin le plus lent et le plus fragile — « MediaPipe reconnaît bien le
+// visage doucement mais pas la pose ni la main ». Le visage, lui, a un
+// détecteur assez robuste pour repartir de zéro à chaque fois.
+//
+// Couper une famille rend donc son rythme aux autres. C'est le levier le
+// plus direct contre la lenteur, et il manquait.
+const FAMILLES = { pose: 'pose', hand: 'hands', face: 'face' };
+
+function majDetecteurs() {
+    inputs.setActiveTrackers({
+        hands: couches.hand,
+        face: couches.face,
+        pose: couches.pose
+    });
+    journal(`modèles actifs : ${Object.entries(FAMILLES)
+        .filter(([cle]) => couches[cle]).map(([cle]) => cle).join(', ') || 'aucun'}`);
+}
+
 for (const bouton of document.querySelectorAll('[data-couche]')) {
     bouton.onclick = () => {
         const cle = bouton.dataset.couche;
         couches[cle] = !couches[cle];
         bouton.setAttribute('aria-pressed', String(couches[cle]));
+        if (FAMILLES[cle]) majDetecteurs();
     };
 }
 $('miroir').onclick = () => {

@@ -1266,23 +1266,66 @@ export class InputSystem {
 
     // ---------- POST-TRAITEMENTS ----------
 
+    /**
+     * Joueur fantôme : un second joueur simulé, pour éprouver seul les jeux
+     * à deux. Touche G.
+     *
+     * Deux défauts le rendaient inutilisable, et tous deux venaient du même
+     * choix — décaler d'une demi-largeur :
+     *
+     *  - IL SORTAIT DE L'ÉCRAN. Joueur 1 à 722 px sur 1280, fantôme à 1362 :
+     *    dès que le joueur occupe la moitié droite, le fantôme n'est plus
+     *    visible. Il est maintenant le SYMÉTRIQUE du joueur par rapport à
+     *    l'axe de l'écran : toujours visible, et dans l'autre moitié
+     *    précisément quand le joueur est dans la sienne, ce que demandent
+     *    les jeux à deux zones. Les deux se superposent quand le joueur est
+     *    au centre, ce qui est sans conséquence : on y teste la présence
+     *    d'un second joueur, pas un duel serré.
+     *
+     *  - SON CORPS RESTAIT COLLÉ AU JOUEUR 1. Les points du squelette, des
+     *    mains et du visage étaient partagés par référence, sans décalage :
+     *    un jeu de posture voyait donc deux joueurs au même endroit. Ils
+     *    sont désormais recopiés en miroir, dans des tampons dédiés pour ne
+     *    pas allouer à chaque image.
+     */
     _applyGhost(display, p1, p2) {
         if (!this.useGhost || !p1.detected || p2.detected) return;
 
-        const offset = display.virtW * 0.5;
+        const sym = (x) => display.virtW - x;
+
         p2.detected = true;
         p2.type = p1.type;
         p2.isClicking = p1.isClicking;
-        p2.x = p1.x + offset;
+        p2.x = sym(p1.x);
         p2.y = p1.y;
         p2.z = p1.z;
-        p2.indexTip = { x: p1.indexTip.x + offset, y: p1.indexTip.y };
-        p2.handCenter = { x: p1.handCenter.x + offset, y: p1.handCenter.y };
+        if (p1.indexTip) p2.indexTip = { x: sym(p1.indexTip.x), y: p1.indexTip.y };
+        if (p1.handCenter) p2.handCenter = { x: sym(p1.handCenter.x), y: p1.handCenter.y };
         p2.raw = p1.raw;
-        p2.poseLandmarks = p1.poseLandmarks;
-        p2.hand = p1.hand;
-        p2.face = p1.face;
-        p2.pose = p1.pose;
+
+        // Les points sont normalisés : leur symétrique est `1 - x`.
+        p2.poseLandmarks = this._ghostLandmarks('pose', p1.poseLandmarks);
+        p2.pose = p1.pose ? { ...p1.pose, raw: this._ghostLandmarks('poseRaw', p1.pose.raw) } : null;
+        p2.hand = p1.hand ? { ...p1.hand, raw: this._ghostLandmarks('hand', p1.hand.raw) } : null;
+        p2.face = p1.face ? { ...p1.face, raw: this._ghostLandmarks('face', p1.face.raw) } : null;
+    }
+
+    /** Copie en miroir d'une liste de points, dans un tampon réutilisé. */
+    _ghostLandmarks(clef, landmarks) {
+        if (!landmarks?.length) return landmarks ?? null;
+
+        this._ghostBuffers = this._ghostBuffers || {};
+        const buffer = this._ghostBuffers[clef] || (this._ghostBuffers[clef] = []);
+        for (let i = 0; i < landmarks.length; i++) {
+            const source = landmarks[i];
+            const point = buffer[i] || (buffer[i] = { x: 0, y: 0, z: 0, visibility: 1 });
+            point.x = 1 - source.x;
+            point.y = source.y;
+            point.z = source.z;
+            point.visibility = source.visibility;
+        }
+        buffer.length = landmarks.length;
+        return buffer;
     }
 
     /**
