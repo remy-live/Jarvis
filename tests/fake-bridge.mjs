@@ -19,6 +19,11 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 
 const PORT = Number(process.argv[2]) || 8181;
+
+/* --legacy imite le pont d'avant les flux d'images : il ignore le chemin
+   demandé et renvoie du squelette partout, sans annoncer de version. Sert à
+   vérifier que la page de test sait le reconnaître et le dire. */
+const LEGACY = process.argv.includes('--legacy');
 /** Constante du protocole, RFC 6455 §1.3. Vérifiée contre son vecteur de test. */
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -231,8 +236,13 @@ function encodeBinary(payload) {
 }
 
 const server = createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end('{"bridge":"kinect-fake","sensor":true}');
+    res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*'
+    });
+    res.end(LEGACY
+        ? '{"bridge":"kinect-fake","sensor":true}'
+        : '{"bridge":"kinect-fake","version":2,"sensor":true}');
 });
 
 let clients = 0;
@@ -260,10 +270,11 @@ server.on('upgrade', (req, socket) => {
 
     // Mêmes cadences que le vrai pont : 30 Hz pour le squelette, bien moins
     // pour les images, dont l'encodage coûte cher sur la borne.
-    const plan = {
+    const squelette = { interval: 33, make: (t) => encode(frame(t)) };
+    const plan = LEGACY ? squelette : ({
         '/color': { interval: 85, make: (t) => encodeBinary(colorImage(t)) },
         '/depth': { interval: 100, make: (t) => encodeBinary(depthImage(t)) }
-    }[path] || { interval: 33, make: (t) => encode(frame(t)) };
+    }[path] || squelette);
 
     console.log(`   flux ${path} à ${Math.round(1000 / plan.interval)} Hz`);
 
@@ -292,5 +303,5 @@ server.on('upgrade', (req, socket) => {
 // Sans hôte explicite, Node écoute en IPv4 et IPv6 : Chromium résout
 // « localhost » en ::1 et ne trouvait rien sur 127.0.0.1 seul.
 server.listen(PORT, () => {
-    console.log(`Faux pont Kinect sur ws://localhost:${PORT}/ — Ctrl+C pour arrêter.`);
+    console.log(`Faux pont Kinect${LEGACY ? ' (mode PÉRIMÉ)' : ''} sur ws://localhost:${PORT}/ — Ctrl+C pour arrêter.`);
 });

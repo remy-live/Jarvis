@@ -167,6 +167,25 @@ let octetsCouleur = 0;
 let octetsProfondeur = 0;
 let dernierCorpsRecu = 0;
 
+/* Diagnostic du pont lui-même. Un ancien processus resté sur le port
+   ignore les chemins et renvoie du squelette partout : la page affichait
+   alors « NaN ko/image » sans dire pourquoi. */
+let versionPont = null;
+let pontInterroge = false;
+const texteRecuSur = { couleur: false, profondeur: false };
+
+async function interrogerPont() {
+    try {
+        const reponse = await fetch(`http://localhost:${PORT}/`, { cache: 'no-store' });
+        const data = await reponse.json();
+        versionPont = data.version || 1;
+    } catch (error) {
+        versionPont = null;
+    }
+    pontInterroge = true;
+}
+interrogerPont();
+
 const COLOR_LEFT = '#d9a441';
 const COLOR_RIGHT = '#5fc9d9';
 const NEUTRE = 'rgba(190, 208, 222, 0.6)';
@@ -224,6 +243,9 @@ connecter('/', (texte) => {
 }, 'corps');
 
 connecter('/color', (blob) => {
+    // Un pont périmé répond du JSON ici : le reconnaître vaut mieux que
+    // d'afficher une taille vide.
+    if (typeof blob === 'string') { texteRecuSur.couleur = true; return; }
     octetsCouleur = blob.size;
     // createImageBitmap décode hors du thread principal : à douze images
     // par seconde, un décodage bloquant se verrait.
@@ -234,6 +256,7 @@ connecter('/color', (blob) => {
 }, 'couleur');
 
 connecter('/depth', (blob) => {
+    if (typeof blob === 'string') { texteRecuSur.profondeur = true; return; }
     octetsProfondeur = blob.size;
     createImageBitmap(blob).then((bitmap) => {
         ctxP.save();
@@ -340,6 +363,35 @@ function remplir(table, lignes) {
     }
 }
 
+/**
+ * La Kinect v2 suit le corps entre 1,5 et 4,5 m, au mieux vers 2,5 m.
+ * Trop près, les jambes sortent du champ et la moitié du squelette est
+ * déduite : les chiffres paraissent alors absurdes sans que rien ne soit
+ * en panne.
+ */
+function distance(body) {
+    const z = body?.joints?.spineBase?.z;
+    if (!z) return ['—', ''];
+
+    const texte = `${z.toFixed(2)} m`;
+    if (z < 1.5) return [`${texte} — TROP PRÈS, reculez vers 2,5 m`, 'bad'];
+    if (z > 4.0) return [`${texte} — trop loin`, 'warn'];
+    return [texte, ''];
+}
+
+/** Des articulations sous le bord bas de l'image = corps coupé. */
+function cadrage(body) {
+    const joints = body?.joints;
+    if (!joints) return ['—', ''];
+
+    const dehors = Object.entries(joints)
+        .filter(([, p]) => p.ny !== undefined && (p.ny > 1 || p.ny < 0))
+        .map(([nom]) => nom);
+
+    if (dehors.length === 0) return ['corps entier dans le champ', ''];
+    return [`${dehors.length} articulation(s) hors cadre : ${dehors.slice(0, 4).join(', ')}`, 'warn'];
+}
+
 function rafraichir() {
     const vivant = performance.now() - dernierCorpsRecu < 2000;
     etat.dataset.ok = vivant ? 'oui' : 'non';
@@ -347,15 +399,24 @@ function rafraichir() {
         ? `pont actif · ${debits.corps} squelettes/s`
         : 'pont muet — vérifiez qu\'il tourne';
 
+    const ligneImage = (nom, debit, octets, texteRecu) => {
+        if (texteRecu) {
+            return [nom, 'le pont renvoie du JSON ici — version périmée', 'bad'];
+        }
+        if (!debit) return [nom, 'aucun flux', 'bad'];
+        return [nom, `${debit}/s · ${(octets / 1024).toFixed(0)} ko/image`];
+    };
+
     remplir(document.getElementById('t-flux'), [
+        ['Version du pont', !pontInterroge ? 'interrogation…'
+            : versionPont === null ? 'injoignable en HTTP'
+            : versionPont >= 2 ? `${versionPont} (flux d'images)`
+            : `${versionPont} — PÉRIMÉE, relancez le pont`,
+         versionPont !== null && versionPont < 2 ? 'bad' : ''],
         ['Squelettes', `${debits.corps}/s · ${compteurs.corps} reçus`,
          debits.corps < 20 ? 'warn' : ''],
-        ['Couleur', debits.couleur
-            ? `${debits.couleur}/s · ${(octetsCouleur / 1024).toFixed(0)} ko/image`
-            : 'aucun flux', debits.couleur ? '' : 'bad'],
-        ['Profondeur', debits.profondeur
-            ? `${debits.profondeur}/s · ${(octetsProfondeur / 1024).toFixed(0)} ko/image`
-            : 'aucun flux', debits.profondeur ? '' : 'bad'],
+        ligneImage('Couleur', debits.couleur, octetsCouleur, texteRecuSur.couleur),
+        ligneImage('Profondeur', debits.profondeur, octetsProfondeur, texteRecuSur.profondeur),
         ['Miroir affichage', miroir ? 'activé' : 'désactivé']
     ]);
 
@@ -368,9 +429,8 @@ function rafraichir() {
         ['Déduites', body
             ? String(Object.values(body.joints || {}).filter((p) => p.inferred).length)
             : '—'],
-        ['Distance', body?.joints?.spineBase
-            ? `${body.joints.spineBase.z.toFixed(2)} m`
-            : '—']
+        ['Distance', ...distance(body)],
+        ['Cadrage', ...cadrage(body)]
     ]);
 
     remplir(document.getElementById('t-mains'), [

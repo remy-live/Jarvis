@@ -99,10 +99,16 @@ namespace KinectBridge
                 Console.WriteLine();
                 Console.WriteLine("Impossible d'écouter sur le port " + port + " : " + error.Message);
                 Console.WriteLine();
-                Console.WriteLine("Lancez ce programme en administrateur, ou réservez le port une fois pour toutes");
-                Console.WriteLine("dans une invite administrateur :");
+
+                // Deux causes très différentes, et le code d'erreur seul ne
+                // dit rien à personne. La première est de loin la plus
+                // fréquente : on oublie d'arrêter le pont avant de le
+                // relancer, et l'ancien continue de répondre.
+                Console.WriteLine("1. Un pont tourne déjà sur ce port. Fermez l'autre fenêtre (Ctrl+C),");
+                Console.WriteLine("   ou terminez-le : taskkill /IM KinectBridge.exe /F");
                 Console.WriteLine();
-                Console.WriteLine("    netsh http add urlacl url=http://localhost:" + port + "/ user=%USERNAME%");
+                Console.WriteLine("2. Windows refuse la réservation du port. Dans une invite ADMINISTRATEUR :");
+                Console.WriteLine("   netsh http add urlacl url=http://localhost:" + port + "/ user=%USERNAME%");
                 return 2;
             }
 
@@ -372,11 +378,22 @@ namespace KinectBridge
                     // Une requête ordinaire sert à vérifier que le pont tourne,
                     // depuis un navigateur ou en ligne de commande.
                     byte[] body = Encoding.UTF8.GetBytes(
-                        "{\"bridge\":\"kinect\",\"sensor\":"
+                        // La version permet à la page de test de reconnaître
+                        // un pont périmé : sans elle, un ancien processus
+                        // resté sur le port répond du squelette sur /color
+                        // et rien ne le signale.
+                        "{\"bridge\":\"kinect\",\"version\":2,\"streams\":[\"bodies\",\"color\",\"depth\"],\"sensor\":"
                         + (_sensor != null && _sensor.IsAvailable ? "true" : "false")
                         + ",\"frames\":" + Interlocked.Read(ref _frameCount) + "}");
 
                     context.Response.ContentType = "application/json";
+
+                    // La page de test est servie sur un autre port : sans cet
+                    // en-tête, son fetch est refusé. Les WebSockets, elles,
+                    // ne sont pas soumises à cette règle — d'où des flux qui
+                    // marchaient quand l'interrogation d'état échouait.
+                    context.Response.AddHeader("Access-Control-Allow-Origin", "*");
+
                     context.Response.ContentLength64 = body.Length;
                     context.Response.OutputStream.Write(body, 0, body.Length);
                     context.Response.Close();
