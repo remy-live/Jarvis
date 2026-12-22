@@ -166,6 +166,8 @@ const debits = { corps: 0, couleur: 0, profondeur: 0 };
 let octetsCouleur = 0;
 let octetsProfondeur = 0;
 let dernierCorpsRecu = 0;
+let visageRelevés = 0;
+let visageMaintenus = 0;
 
 /* Diagnostic du pont lui-même. Un ancien processus resté sur le port
    ignore les chemins et renvoie du squelette partout : la page affichait
@@ -236,6 +238,15 @@ connecter('/', (texte) => {
         const data = JSON.parse(texte);
         corps = data.bodies || [];
         dernierCorpsRecu = performance.now();
+
+        // Fréquence des trous du moteur de visage. Le pont maintient le
+        // dernier visage connu pendant ces trous ; sans cette mesure, un
+        // moteur qui décroche souvent passerait inaperçu.
+        const v = corps[0]?.face;
+        if (v) {
+            visageRelevés++;
+            if (v.fresh === false) visageMaintenus++;
+        }
     } catch (error) {
         etat.dataset.ok = 'non';
         etat.textContent = `JSON invalide : ${error.message}`;
@@ -424,6 +435,24 @@ function distance(body) {
  * qu'aucun recul ne corrige, et qu'on prend facilement pour un défaut de
  * suivi.
  */
+/**
+ * État de la trame visage, et part des images maintenues.
+ *
+ * Le moteur ne converge pas à chaque image. Le pont comble ces trous avec
+ * le dernier visage connu plutôt que de l'effacer — c'est ce qui faisait
+ * clignoter les points plusieurs fois par seconde. La proportion dit si le
+ * moteur peine : au-delà d'un tiers, mieux vaut revoir l'éclairage ou la
+ * distance que s'en remettre au comblement.
+ */
+function etatVisage(face) {
+    if (!face) return ['non — trame visage absente du pont', 'warn'];
+    if (!visageRelevés) return ['oui', ''];
+
+    const part = Math.round((visageMaintenus / visageRelevés) * 100);
+    const detail = `oui · ${part} % d'images maintenues`;
+    return [detail, part > 33 ? 'warn' : ''];
+}
+
 function visee(body) {
     const tete = body?.joints?.head;
     if (!tete || tete.ny === undefined) return ['—', ''];
@@ -528,7 +557,7 @@ function rafraichir() {
          body?.handLeft === 'notTracked' ? 'warn' : ''],
         ['Main droite', `${body?.handRight || '—'} (confiance ${body?.handRightConfidence || '?'})`,
          body?.handRight === 'notTracked' ? 'warn' : ''],
-        ['Visage détecté', f ? 'oui' : 'non — trame visage absente du pont', f ? '' : 'warn'],
+        ['Visage détecté', ...etatVisage(f)],
         ['Bouche ouverte', ...verdict('mouthOpen')],
         ['Œil gauche fermé', ...verdict('leftEyeClosed')],
         ['Œil droit fermé', ...verdict('rightEyeClosed')],

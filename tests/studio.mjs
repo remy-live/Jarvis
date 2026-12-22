@@ -110,7 +110,15 @@ try {
     }
     console.log(`✓ mains : ${mains['Main gauche']} · ${mains['Main droite']}`);
 
-    if (mains['Visage détecté'] !== 'oui') throw new Error('visage non détecté');
+    const etatVisage = mains['Visage détecté'] || '';
+    if (!etatVisage.startsWith('oui')) throw new Error(`visage non détecté : « ${etatVisage} »`);
+
+    // Le faux pont laisse un cinquième des images sans convergence : la page
+    // doit les compter comme maintenues, et non les perdre.
+    const part = Number((etatVisage.match(/(\d+) %/) || [])[1]);
+    if (!Number.isFinite(part)) throw new Error(`part des images maintenues absente : « ${etatVisage} »`);
+    if (part < 5 || part > 50) throw new Error(`part invraisemblable : ${part} %`);
+    console.log(`✓ trous du moteur comptés (${part} % d'images maintenues)`);
     const expressions = ['Bouche ouverte', 'Œil gauche fermé', 'Œil droit fermé',
                          'Sourire', 'Regard détourné'];
     for (const nom of expressions) {

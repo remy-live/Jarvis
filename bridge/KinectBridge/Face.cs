@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Microsoft.Kinect;
@@ -39,19 +40,37 @@ namespace KinectBridge
         private readonly FaceFrameReader[] _readers;
 
         /// <summary>
-        /// Fragment JSON prêt à insérer, par place de corps. Le rendu a lieu
-        /// ici pour que le reste du pont n'ait jamais à nommer un type de
-        /// l'assemblage Face — sans quoi son absence le ferait échouer.
+        /// Contenu JSON du dernier visage rendu, par place de corps, sans
+        /// ses accolades. Le rendu a lieu ici pour que le reste du pont n'ait
+        /// jamais à nommer un type de l'assemblage Face — sans quoi son
+        /// absence le ferait échouer.
         /// </summary>
         private readonly string[] _json;
 
+        private readonly long[] _seenAt;
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+
+        /// <summary>
+        /// Durée pendant laquelle un visage survit à une trame sans résultat.
+        ///
+        /// Le moteur de visage ne converge pas à chaque image : il rend
+        /// régulièrement un résultat nul alors que la personne n'a pas bougé.
+        /// Effacer aussitôt faisait clignoter le visage plusieurs fois par
+        /// seconde. On garde donc le dernier connu le temps de quelques
+        /// images, ce qui suffit à combler ces trous sans masquer un départ
+        /// réel — le changement d'identifiant, lui, efface immédiatement.
+        /// </summary>
+        private const long HoldMs = 400;
+
         public long Frames;
+        public long Gaps;
 
         public FaceTracker(KinectSensor sensor, int bodyCount)
         {
             _sources = new FaceFrameSource[bodyCount];
             _readers = new FaceFrameReader[bodyCount];
             _json = new string[bodyCount];
+            _seenAt = new long[bodyCount];
 
             for (int i = 0; i < bodyCount; i++)
             {
@@ -81,14 +100,32 @@ namespace KinectBridge
                 {
                     _sources[i].TrackingId = id;
                     _json[i] = null;
+                    _seenAt[i] = 0;
                 }
             }
         }
 
-        /// <summary>Fragment JSON du visage de ce rang, ou null.</summary>
+        /// <summary>
+        /// Fragment JSON du visage de ce rang, ou null. Le champ « fresh »
+        /// distingue un visage mesuré à l'instant d'un visage maintenu
+        /// pendant un trou du moteur : le côté web peut ainsi mesurer la
+        /// fréquence de ces trous au lieu de la subir.
+        /// </summary>
         public string JsonFor(int index)
         {
-            return (index >= 0 && index < _json.Length) ? _json[index] : null;
+            if (index < 0 || index >= _json.Length) return null;
+
+            string contenu = _json[index];
+            if (contenu == null) return null;
+
+            long age = Clock.ElapsedMilliseconds - _seenAt[index];
+            if (age > HoldMs)
+            {
+                _json[index] = null;
+                return null;
+            }
+
+            return "{" + contenu + ",\"fresh\":" + (age <= 50 ? "true" : "false") + "}";
         }
 
         private void OnFace(int index, FaceFrameArrivedEventArgs e)
@@ -98,25 +135,30 @@ namespace KinectBridge
                 if (frame == null || !frame.IsTrackingIdValid)
                 {
                     _json[index] = null;
+                    _seenAt[index] = 0;
                     return;
                 }
 
+                // Résultat nul : le moteur n'a pas convergé sur CETTE image.
+                // On ne touche à rien — JsonFor laissera vivre le dernier
+                // visage connu le temps de quelques images.
                 FaceFrameResult result = frame.FaceFrameResult;
                 if (result == null)
                 {
-                    _json[index] = null;
+                    Gaps++;
                     return;
                 }
 
                 _json[index] = Render(result);
+                _seenAt[index] = Clock.ElapsedMilliseconds;
                 Frames++;
             }
         }
 
         private static string Render(FaceFrameResult result)
         {
+            // Sans accolades : JsonFor les pose, en y ajoutant « fresh ».
             StringBuilder json = new StringBuilder(420);
-            json.Append('{');
 
             json.Append("\"mouthOpen\":\"").Append(Verdict(result, FaceProperty.MouthOpen)).Append('"');
             json.Append(",\"mouthMoved\":\"").Append(Verdict(result, FaceProperty.MouthMoved)).Append('"');
@@ -154,7 +196,6 @@ namespace KinectBridge
             json.Append(",\"nh\":").Append(Num((box.Bottom - box.Top) / Program.ColorHeight));
             json.Append('}');
 
-            json.Append('}');
             return json.ToString();
         }
 

@@ -35,6 +35,12 @@ const HAND_POINTS = 21;
    au passage que ce sous-ensemble suffit. */
 const FACE_POINTS = 468;
 
+/* Les points de visage sont normalisés séparément sur la largeur et la
+   hauteur du flux couleur, en 16/9. Multiplier l'ordonnée par ce facteur
+   ramène les deux axes à la même unité, condition sans laquelle une
+   rotation n'en est pas une. */
+const Y_SQUARE = 9 / 16;
+
 /**
  * Articulation Kinect → indice MediaPipe.
  *
@@ -313,20 +319,27 @@ export class KinectInput {
 
         // Repère local : origine au nez, axe X le long des yeux. Sa longueur
         // donne l'échelle du visage, ce qui évite toute constante en pixels.
+        //
+        // Le calcul se fait en unités carrées. Les coordonnées normalisées
+        // ne le sont pas : x rapporte à 1920 pixels et y à 1080, de sorte
+        // qu'une inclinaison de tête y paraît 1,78 fois plus forte qu'elle
+        // n'est. Tourner le repère dans cet espace faisait pencher le visage
+        // bien au-delà du réel.
+        const cx = this._nx(nose);
+        const cy = nose.ny * Y_SQUARE;
+
         const lx = this._nx(eyeLeft) - this._nx(eyeRight);
-        const ly = eyeLeft.ny - eyeRight.ny;
+        const ly = (eyeLeft.ny - eyeRight.ny) * Y_SQUARE;
         const span = Math.hypot(lx, ly) || 0.06;
         const cos = lx / span;
         const sin = ly / span;
 
-        const cx = this._nx(nose);
-        const cy = nose.ny;
-
-        // (u, v) exprimés en largeurs d'yeux, puis tournés selon l'axe
+        // (u, v) exprimés en largeurs d'yeux, tournés selon l'axe, puis
+        // rendus à la convention normalisée de MediaPipe.
         const place = (index, u, v) => {
             const point = points[index];
             point.x = cx + (u * cos - v * sin) * span;
-            point.y = cy + (u * sin + v * cos) * span;
+            point.y = (cy + (u * sin + v * cos) * span) / Y_SQUARE;
             point.visibility = 1;
         };
 

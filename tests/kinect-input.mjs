@@ -113,6 +113,25 @@ try {
     }
     console.log('✓ visage cohérent (front < nez < menton, paupières et bouche ordonnées)');
 
+    // --- L'inclinaison n'est ni amplifiée ni inversée ---
+    // Les coordonnées normalisées n'étant pas carrées, l'angle doit être
+    // mesuré après remise à l'échelle — faute de quoi 12° se lisent 21°.
+    const Y_SQUARE = 9 / 16;
+    const milieu = (paire) => ({
+        x: (paire[0].x + paire[1].x) / 2,
+        y: ((paire[0].y + paire[1].y) / 2) * Y_SQUARE
+    });
+    const g = milieu(visage.oeilG);
+    const d = milieu(visage.oeilD);
+    const angle = (Math.atan2(g.y - d.y, g.x - d.x) * 180) / Math.PI;
+
+    // 12° imposés par le faux pont, miroir compris : le signe suit l'axe,
+    // seule l'amplitude est en jeu ici.
+    if (Math.abs(Math.abs(angle) - 12) > 2.5) {
+        throw new Error(`inclinaison lue ${angle.toFixed(1)}° au lieu de 12° (amplifiée ou inversée)`);
+    }
+    console.log(`✓ inclinaison fidèle (${angle.toFixed(1)}° pour 12° imposés)`);
+
     // --- Les expressions arrivent jusqu'au contrat joueur ---
     const bouches = [];
     for (let i = 0; i < 18; i++) {

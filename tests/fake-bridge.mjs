@@ -87,6 +87,12 @@ function skeleton(time) {
  * des verdicts à trois valeurs. Les expressions défilent pour que le côté
  * web soit éprouvé dans chaque état.
  */
+/** Inclinaison imposée au visage de synthèse, en degrés. */
+const TILT_DEG = 12;
+
+/** Facteur ramenant l'ordonnée normalisée à l'unité de l'abscisse (16/9). */
+const Y_SQUARE = 9 / 16;
+
 function face(time) {
     const tete = { x: 0.5, y: 0.17 };
     const ecart = 0.035;
@@ -95,6 +101,13 @@ function face(time) {
     // Même inversion que le squelette, pour imiter le capteur
     const nx = (x) => 1 - x;
 
+    // Tête inclinée d'un angle connu, mesuré en PIXELS comme le fait le
+    // capteur. Les coordonnées normalisées ne sont pas carrées : sans
+    // correction d'aspect, le côté web lirait 1,78 fois cet angle.
+    const rad = (TILT_DEG * Math.PI) / 180;
+    const dx = ecart * Math.cos(rad);
+    const dy = (ecart * Math.sin(rad)) / Y_SQUARE;
+
     return {
         mouthOpen: phase === 1 ? 'yes' : 'no',
         mouthMoved: phase === 1 ? 'yes' : 'no',
@@ -102,9 +115,11 @@ function face(time) {
         rightEyeClosed: phase === 2 ? 'maybe' : 'no',
         happy: phase === 3 ? 'yes' : 'no',
         lookingAway: 'no',
+        // Un cinquième des images sans convergence, comme le vrai moteur
+        fresh: Math.floor(time * 30) % 5 !== 0,
         points: {
-            eyeLeft: { nx: Number(nx(tete.x + ecart).toFixed(4)), ny: tete.y - 0.012 },
-            eyeRight: { nx: Number(nx(tete.x - ecart).toFixed(4)), ny: tete.y - 0.012 },
+            eyeLeft: { nx: Number(nx(tete.x + dx).toFixed(4)), ny: tete.y - 0.012 + dy },
+            eyeRight: { nx: Number(nx(tete.x - dx).toFixed(4)), ny: tete.y - 0.012 - dy },
             nose: { nx: Number(nx(tete.x).toFixed(4)), ny: tete.y + 0.012 },
             mouthCornerLeft: { nx: Number(nx(tete.x + ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 },
             mouthCornerRight: { nx: Number(nx(tete.x - ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 }
