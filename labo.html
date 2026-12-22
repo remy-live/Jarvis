@@ -191,7 +191,18 @@ const display = {
 
 // ------------------------------------------------------------------- source
 const inputs = new InputSystem();
-window.labo = { inputs, display };
+
+// Repères effectivement appliqués à la dernière image. Exposés parce que
+// c'est précisément ce qui s'est trompé — et qu'un test qui les recalcule
+// lui-même ne vérifierait que sa propre copie de l'erreur.
+let poseMiroitee = false;
+let mainsMiroitees = false;
+
+window.labo = {
+    inputs, display,
+    placer: (point, dejaMiroite) => pos(point, dejaMiroite),
+    reperes: () => ({ pose: poseMiroitee, mains: mainsMiroitees })
+};
 
 let choixSource = 'auto';
 const vraiKinectWanted = inputs._kinectWanted.bind(inputs);
@@ -305,26 +316,58 @@ const DOIGTS = [
     [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
 ];
 
-function pos(point) {
-    if (!point || point.visibility === 0) return null;
-    const x = miroir ? 1 - point.x : point.x;
+/**
+ * Un point est-il réellement renseigné ?
+ *
+ * On ne peut pas se fier à la visibilité seule : MediaPipe ne la renseigne
+ * PAS pour le visage ni pour les mains — elle vaut zéro sur des points
+ * parfaitement valides. S'y fier faisait disparaître les 478 points du
+ * visage et les 21 de la main, ne laissant que le curseur : « mon visage,
+ * ce n'est qu'un point ». Seule la Kinect s'en sert, et ses cases non
+ * remplies restent à l'origine exacte.
+ */
+let visibiliteFiable = false;
+
+function fourni(point) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+    // La Kinect et le clavier renseignent la visibilité et laissent à zéro
+    // les cases qu'ils ne remplissent pas : c'est le seul moyen de savoir
+    // que la 234e est vide. MediaPipe ne la renseigne pas du tout, et tous
+    // les points qu'il rend sont valides. Chercher l'origine exacte ne
+    // marche pas : le miroitage déplace une case vide de x=0 à x=1.
+    return visibiliteFiable ? point.visibility > 0 : true;
+}
+
+/**
+ * Place un point sur le canevas.
+ *
+ * Les familles n'arrivent pas dans le même repère : la borne miroite
+ * `poseLandmarks` avant de le donner aux jeux, mais laisse `face.raw` et
+ * `hand.raw` dans le repère de la caméra. Appliquer le même miroir aux
+ * trois retournait le squelette une seconde fois — d'où un squelette
+ * décalé par-dessus une image, elle, correcte.
+ */
+function pos(point, dejaMiroite = false) {
+    if (!fourni(point)) return null;
+    const x = (miroir !== dejaMiroite) ? 1 - point.x : point.x;
     return { x: x * vue.width, y: point.y * vue.height };
 }
 
-function tracerPoints(liste, couleur, rayon, paires) {
+function tracerPoints(liste, couleur, rayon, paires, dejaMiroite = false) {
     if (!Array.isArray(liste)) return 0;
     let fournis = 0;
     ctx.strokeStyle = couleur;
     ctx.lineWidth = 2;
     if (paires) {
         for (const [a, b] of paires) {
-            const pa = pos(liste[a]); const pb = pos(liste[b]);
+            const pa = pos(liste[a], dejaMiroite);
+            const pb = pos(liste[b], dejaMiroite);
             if (pa && pb) { ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); }
         }
     }
     ctx.fillStyle = couleur;
     for (let i = 0; i < liste.length; i++) {
-        const p = pos(liste[i]);
+        const p = pos(liste[i], dejaMiroite);
         if (!p) continue;
         fournis++;
         ctx.beginPath();
@@ -411,12 +454,29 @@ function boucle(timestamp) {
     }
 
     const joueur = inputs.players?.[0];
+    // Les familles n'arrivent pas dans le même repère, et la convention
+    // dépend de la source — c'est le fond du « squelette décalé ».
+    //
+    //   webcam : la borne miroite poseLandmarks ; hand.raw et face.raw
+    //            restent dans le repère de la caméra.
+    //   Kinect : KinectInput miroite déjà tout, puis la borne miroite la
+    //            pose une seconde fois, qui revient donc au repère caméra
+    //            pendant que les mains et le visage restent miroités.
+    //
+    // La page s'y adapte ; les jeux, eux, reçoivent ce mélange tel quel.
+    const kinect = inputs.mode === 'kinect';
+    visibiliteFiable = inputs.mode !== 'vision';
+    const miroirKinect = CONFIG.kinect?.mirror !== false;
+    poseMiroitee = Boolean(joueur?.poseLandmarks) && (kinect ? !miroirKinect : true);
+    mainsMiroitees = kinect && miroirKinect;
+
     fournis.pose = couches.pose
-        ? tracerPoints(joueur?.poseLandmarks || joueur?.pose?.raw, '#00e5ff', 4, OS) : 0;
+        ? tracerPoints(joueur?.poseLandmarks || joueur?.pose?.raw, '#00e5ff', 4, OS, poseMiroitee)
+        : 0;
     fournis.hand = couches.hand
-        ? tracerPoints(joueur?.hand?.raw, '#ffb648', 3, DOIGTS) : 0;
+        ? tracerPoints(joueur?.hand?.raw, '#ffb648', 3, DOIGTS, mainsMiroitees) : 0;
     fournis.face = couches.face
-        ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null) : 0;
+        ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null, mainsMiroitees) : 0;
 
     // Curseur effectif : ce que les jeux reçoivent réellement.
     if (joueur?.detected && Number.isFinite(joueur.x)) {

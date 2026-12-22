@@ -99,6 +99,47 @@ if (vusVisage > 40) {
 }
 console.log(`✓ visage clairsemé reconnu comme tel (${vusVisage} sur 468)`);
 
+// --- 2 bis. Les familles tombent au même endroit ---
+// C'est le défaut vu à l'écran : un squelette « décalé », parce que la pose
+// et les mains n'arrivent pas dans le même repère et que la page leur
+// appliquait le même miroir. Compter les points ne l'attrape pas, et
+// comparer des centres de gravité non plus — un corps centré se miroite
+// sans bouger. L'oracle qui tranche : le poignet de la main dessinée doit
+// tomber sur l'un des deux poignets du squelette dessiné.
+// Un seul instantané ne suffit pas : quand le bras du corps de test passe
+// près de l'axe, un miroir inversé ne le déplace presque pas et le contrôle
+// passerait à vide. On suit donc le poignet pendant trois secondes et on
+// retient le pire écart — le bras finit toujours par s'écarter.
+const pire = await page.evaluate(async () => {
+    const l = window.labo;
+    const distance = (a, b) => (a && b) ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity;
+    let max = 0; let releves = 0;
+
+    for (let i = 0; i < 30; i++) {
+        const j = l.inputs.players?.[0];
+        if (j?.hand?.raw && j?.poseLandmarks) {
+            const r = l.reperes();
+            const main = l.placer(j.hand.raw[0], r.mains);
+            const proche = Math.min(
+                distance(main, l.placer(j.poseLandmarks[15], r.pose)),
+                distance(main, l.placer(j.poseLandmarks[16], r.pose)));
+            if (Number.isFinite(proche)) { max = Math.max(max, proche); releves++; }
+        }
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    return { max, releves, largeur: document.getElementById('vue').width };
+});
+
+if (pire.releves < 15) throw new Error(`seulement ${pire.releves} relevés de poignet`);
+const limite = pire.largeur * 0.08;
+if (pire.max > limite) {
+    throw new Error(`le poignet de la main s'écarte jusqu'à ${pire.max.toFixed(0)} px du `
+        + `poignet le plus proche du squelette (limite ${limite.toFixed(0)}) : `
+        + 'un miroir est appliqué de travers');
+}
+const plusProche = pire.max;
+console.log(`✓ poignets de la main et du squelette confondus (${plusProche.toFixed(0)} px)`);
+
 // --- 3. La profondeur est bien dessinée, pas seulement reçue ---
 const profondeurDessinee = await page.evaluate(() => {
     const c = document.getElementById('profondeur');
