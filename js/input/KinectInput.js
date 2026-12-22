@@ -753,7 +753,12 @@ export class KinectInput {
         const cornerRight = face.points.mouthCornerRight;
         const happy = dit('happy');
 
-        if (cornerLeft && cornerRight) {
+        // Les coins échappaient au contrôle appliqué au nez et aux yeux. Un
+        // coin sur l'origine posait donc un point dans l'angle de l'image, et
+        // Grimaces, qui mesure le sourire par l'écart entre les deux coins,
+        // validait un sourire permanent. L'écartement déduit prend le relais,
+        // comme lorsque le capteur ne donne pas les coins du tout.
+        if (cornerLeft && cornerRight && valide(cornerLeft) && valide(cornerRight)) {
             setPoint(points, 291, this._nx(cornerLeft), cornerLeft.ny);
             setPoint(points, 61, this._nx(cornerRight), cornerRight.ny);
         } else {
@@ -859,8 +864,28 @@ function pickHigher(a, b, etat, dt) {
         return { hand, side };
     };
 
-    if (!a) return fige(b ? 'right' : null, b);
-    if (!b) return fige('left', a);
+    // UNE MAIN QUI DISPARAÎT NE CÈDE PAS LE POINTAGE SUR-LE-CHAMP.
+    //
+    // Le pont omet les articulations non suivies : une main qui passe
+    // derrière le corps disparaît réellement du message, parfois pour trois
+    // images. Céder aussitôt faisait sauter le curseur à l'autre bout de
+    // l'écran, puis la marge protégeant désormais cette autre main, il
+    // fallait un quart de seconde pour revenir — un aller-retour à chaque
+    // décrochage.
+    //
+    // Pendant le délai de grâce on ne rend AUCUNE main : la source gèle
+    // alors le curseur sur sa dernière position, ce qui se lit comme une
+    // perte de suivi et non comme un défaut de visée. Passé ce délai,
+    // l'autre main prend le relais pour de bon.
+    const presente = a || b;
+    if (!a || !b) {
+        const perdue = etat.side === (a ? 'right' : 'left');
+        if (presente && perdue) {
+            etat.depuis += dt;
+            if (etat.depuis < HAND_SWITCH_DELAY) return { hand: null, side: etat.side };
+        }
+        return fige(presente ? (a ? 'left' : 'right') : null, presente);
+    }
 
     // LA MARGE PROTÈGE LA MAIN EN PLACE, elle ne la pénalise pas.
     //

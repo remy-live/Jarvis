@@ -151,6 +151,11 @@ export class BubblePop extends Game {
             const input = inputs[i];
             if (!input?.detected) {
                 player.wasPinching = false;
+                // Le sillage doit partir avec le joueur. Sans cela ses traces
+                // gardent leur âge gelé — la boucle de vieillissement est en
+                // aval — et au retour, un pincement pouvait faire éclater une
+                // bulle passée sur une position vieille de plusieurs secondes.
+                player.sillage.length = 0;
                 return;
             }
 

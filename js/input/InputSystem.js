@@ -836,8 +836,15 @@ export class InputSystem {
         // joueur ne voyait pas où il se tenait. L'image couleur du capteur
         // prend sa place, avec le MÊME miroir — c'est lui qui accorde le
         // retour au curseur, lequel est calculé en repère écran.
-        const kinect = this.mode === 'kinect' && this.kinect?.colorImage;
-        const source = kinect ? this.kinect.colorImage
+        // EN MODE KINECT, JAMAIS LA WEBCAM EN REPLI.
+        //
+        // Les deux caméras ne visent ni au même endroit ni avec le même
+        // champ : un squelette Kinect posé sur l'image d'une webcam donne le
+        // « squelette hyper décalé » qu'on a mis une soirée à élucider. Le
+        // laboratoire s'en garde explicitement ; la borne l'autorisait encore.
+        const sousKinect = this.mode === 'kinect';
+        const source = sousKinect
+            ? (this.kinect?.colorImage || null)
             : (this.video?.readyState >= 2 ? this.video : null);
 
         // LE MIROIR NE S'APPLIQUE PAS AUX DEUX SOURCES.
@@ -850,8 +857,14 @@ export class InputSystem {
         // tombait à 265 px de cette tache avec le miroir, à 34 px sans, sur
         // un canevas de 960 px de large. Ce n'est pas un réglage d'allure,
         // c'est la différence entre viser juste et viser à côté.
+        // Le miroir SUIT CELUI DE LA SOURCE, il n'est pas figé. La touche K
+        // bascule `kinect.mirror`, ce qui retourne le curseur et le squelette
+        // — calculés en `1 - _nx(point)` : sans en tenir compte, l'image
+        // restait seule à l'endroit et tout visait à l'opposé.
+        const retourner = !sousKinect || this.kinect?.mirror === false;
+
         ctx.save();
-        if (!kinect) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+        if (retourner) { ctx.translate(w, 0); ctx.scale(-1, 1); }
         if (source) ctx.drawImage(source, 0, 0, w, h);
         ctx.restore();
 

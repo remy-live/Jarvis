@@ -117,6 +117,34 @@ if (ecart > limite) {
 }
 console.log(`✓ le curseur tombe sur la main visible (${ecart.toFixed(0)} px d'écart)`);
 
+// --- Le miroir suit le réglage de la source, il n'est pas figé ---
+// La touche K bascule `kinect.mirror`, ce qui retourne le curseur et le
+// squelette. L'image doit suivre, sinon tout vise à l'opposé.
+await page.evaluate(() => { window.jarvis.inputs.kinect.mirror = false; });
+await page.waitForTimeout(1500);
+
+const apresBascule = await page.evaluate(() => {
+    const c = window.jarvis.inputs.feedbackCanvas;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let gauche = 0; let droite = 0;
+    for (let y = 0; y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+            const k = (y * c.width + x) * 4;
+            if (d[k] > 170 && d[k + 1] > 140 && d[k + 2] < 130) {
+                if (x < c.width * 0.08) gauche++;
+                else if (x > c.width * 0.92) droite++;
+            }
+        }
+    }
+    return { gauche, droite };
+});
+if (apresBascule.droite <= apresBascule.gauche) {
+    throw new Error("miroir du capteur inversé : l'image ne suit pas, "
+        + 'le curseur viserait à l\'opposé');
+}
+console.log("✓ l'image suit le miroir du capteur quand il bascule");
+await page.evaluate(() => { window.jarvis.inputs.kinect.mirror = true; });
+
 if (erreurs.length) throw new Error(`erreurs console : ${erreurs.join(' · ')}`);
 console.log('\n✅ TOUT PASSE');
 await navigateur.close();

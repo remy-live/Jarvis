@@ -41,7 +41,14 @@ export class Engine {
             getPlayers: () => this.inputs.players,
             // Le joueur 1 en mode souris a déjà un pointeur système ; le
             // joueur 2 (au clavier), lui, a bien besoin du curseur virtuel.
-            isNativePointer: (id) => id === 0 && this.inputs.mode !== 'vision',
+            // Le curseur virtuel est inutile quand le joueur 0 EST la souris
+            // du système : le doubler déclencherait des clics dès qu'on
+            // s'arrête. Mais ce n'était vrai que du mode « fallback ». Écrit
+            // « différent de vision », ce test écartait aussi le mode KINECT,
+            // où le joueur 0 est une main : le curseur était masqué, rien
+            // n'était survolé, et le menu devenait injouable sans clavier —
+            // « il faudrait pouvoir sélectionner les jeux avec la main ».
+            isNativePointer: (id) => id === 0 && this.inputs.mode === 'fallback',
             onSound: (type) => this.playSound(type)
         });
 

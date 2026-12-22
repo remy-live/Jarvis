@@ -1159,25 +1159,3 @@ h1.glitch {
 }
 
 .debug-bench .debug-value { white-space: normal; }
-
-/* ==========================================================
-   VALIDATION À LA MAIN
-   Un élément visé par la main se signale, et la jauge de maintien montre
-   où en est la validation. Sans ce retour, garder la main immobile une
-   seconde ressemble à une panne : on ne sait pas si quelque chose se
-   passe, donc on bouge, et rien ne se valide jamais.
-   ========================================================== */
-.interactive.is-pointed {
-    outline: 2px solid var(--accent, #00e5ff);
-    outline-offset: 2px;
-}
-
-/* La jauge est posée en fond, et non en pseudo-élément ajouté : les cartes
-   et les puces ont déjà leurs propres ::before et ::after. */
-.interactive.is-pointed {
-    background-image: linear-gradient(
-        to right,
-        rgba(0, 229, 255, 0.28) calc(var(--maintien, 0) * 100%),
-        transparent calc(var(--maintien, 0) * 100%)
-    );
-}

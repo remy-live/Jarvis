@@ -70,7 +70,13 @@ await page.evaluate(() => {
     const vrai = moteur.loadGame.bind(moteur);
     window.__lancements = [];
     moteur.loadGame = (id) => {
-        window.__lancements.push({ id, jauge: window.__jaugeAuLancement ?? null });
+        // La jauge atteinte au moment de valider distingue un pincement d'un
+        // maintien : le temps réel ne le dirait pas, le navigateur bridant
+        // ses images quand rien n'est affiché.
+        const cible = document.querySelector('.is-targeted');
+        window.__lancements.push({
+            id, jauge: cible ? parseFloat(cible.style.getPropertyValue('--dwell') || '0') : null
+        });
         if (id === 'menu_holo') return vrai(id);
         return undefined;        // on ne démarre pas réellement le jeu
     };
@@ -86,21 +92,21 @@ if (!pose) throw new Error('aucune carte à viser');
 // On attend la DÉSIGNATION, pas un délai : sans affichage, le navigateur
 // bride requestAnimationFrame, et une seconde de temps réel ne vaut qu'une
 // fraction de seconde de `dt`. Un délai fixe mesurerait ce bridage.
-await page.waitForFunction(() => document.querySelector('.menu .card.is-pointed'),
+await page.waitForFunction(() => document.querySelector('.menu .card.is-targeted'),
     null, { timeout: 15000 }).catch(() => {
         throw new Error("la carte sous la main n'est pas désignée");
     });
 const vise = await page.evaluate(() =>
-    document.querySelector('.menu .card.is-pointed')?.querySelector('.card__name')?.textContent);
+    document.querySelector('.menu .card.is-targeted')?.querySelector('.card__name')?.textContent);
 console.log(`✓ la main désigne « ${vise} »`);
 
 // --- 2. La jauge de maintien progresse ---
-await page.waitForFunction(() => parseFloat(document.querySelector('.menu .card.is-pointed')
-    ?.style.getPropertyValue('--maintien') || '0') > 0, null, { timeout: 15000 })
+await page.waitForFunction(() => parseFloat(document.querySelector('.menu .card.is-targeted')
+    ?.style.getPropertyValue('--dwell') || '0') > 0, null, { timeout: 15000 })
     .catch(() => { throw new Error('la jauge de maintien ne progresse pas'); });
 const jauge = await page.evaluate(() =>
-    parseFloat(document.querySelector('.menu .card.is-pointed')
-        ?.style.getPropertyValue('--maintien') || '0'));
+    parseFloat(document.querySelector('.menu .card.is-targeted')
+        ?.style.getPropertyValue('--dwell') || '0'));
 console.log(`✓ jauge de maintien à ${(jauge * 100).toFixed(0)} %`);
 
 // --- 3. Le maintien lance le jeu ---
@@ -129,7 +135,31 @@ await page.evaluate(() => {
 });
 await page.waitForFunction(() => document.querySelector('.menu .card'), null, { timeout: 20000 });
 
-await poserLaMainSur('.menu .card:nth-child(2)', true);
+// LA MAIN ARRIVE OUVERTE, puis pince.
+//
+// Pincer dès l'arrivée ne compte pas, et c'est voulu : le curseur n'est
+// armé qu'après `armDelay`, pour qu'une main refermée en quittant un jeu ne
+// relance pas aussitôt le suivant. On attend donc d'être désigné, ce qui
+// prouve l'armement, avant de fermer la main.
+// Le maintien est rendu INATTEIGNABLE le temps de cette épreuve : sans
+// affichage, le navigateur donne si peu d'images que la seconde de maintien
+// s'écoule en quelques-unes, et aucun chronomètre ne distinguerait plus un
+// pincement d'un maintien. Vingt secondes de maintien ne peuvent pas
+// aboutir : si le jeu part, c'est le pincement.
+await page.evaluate(() => { window.jarvis.engine.cursor.dwellTime = 20000; });
+
+await poserLaMainSur('.menu .card:nth-child(2)', false);
+await page.waitForFunction(() => document.querySelector('.menu .card.is-targeted'),
+    null, { timeout: 15000 });
+
+// On attend l'ARMEMENT avant de fermer la main. Un front de pincement
+// survenu avant est consommé sans rien déclencher — la protection qui
+// empêche une main revenue repliée de relancer un jeu — et il faudrait
+// alors rouvrir la main pour en produire un autre.
+await page.waitForFunction(() => window.jarvis.engine.cursor.isArmed,
+    null, { timeout: 15000 });
+await page.evaluate(() => { window.__faux.isClicking = true; });
+
 await page.waitForFunction(() =>
     window.__lancements.some((l) => l.id !== 'menu_holo'), null, { timeout: 15000 })
     .catch(() => { throw new Error('le pincement ne lance pas'); });
@@ -140,11 +170,12 @@ await page.waitForFunction(() =>
 const jaugeAuLancement = await page.evaluate(() =>
     window.__lancements.find((l) => l.id !== 'menu_holo')?.jauge ?? 0);
 if (jaugeAuLancement > 0.6) {
-    throw new Error(`jauge à ${(jaugeAuLancement * 100).toFixed(0)} % au lancement : `
-        + 'le pincement a attendu le maintien');
+    throw new Error(`jauge à ${(jaugeAuLancement * 100).toFixed(0)} % : `
+        + 'ce serait le maintien, or il est réglé à vingt secondes');
 }
 console.log(`✓ le pincement lance sans attendre le maintien `
     + `(jauge à ${(jaugeAuLancement * 100).toFixed(0)} %)`);
+await page.evaluate(() => { window.jarvis.engine.cursor.dwellTime = 1000; });
 
 // --- 5. Main absente : rien ne se déclenche ---
 await page.evaluate(() => {

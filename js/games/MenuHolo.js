@@ -29,40 +29,6 @@ const PER_PAGE = 12;
  */
 const HOVER_GRACE = 250;
 
-/**
- * Validation à la main, sans clavier ni souris.
- *
- * Le menu était navigable au clavier seulement : il demandait des mains à
- * l'InputSystem, affichait « pointez une carte et gardez la main immobile »,
- * mais ne lisait jamais le curseur. Devant la borne, on ne pouvait donc pas
- * choisir son jeu.
- *
- * Deux façons de valider, parce qu'aucune ne suffit seule :
- *
- *  - LE PINCEMENT, immédiat, pour qui sait fermer la main. La Kinect le
- *    rapporte bien, mais il reste un geste à apprendre.
- *  - LE MAINTIEN, pour tous les autres : garder la main sur une carte une
- *    seconde la lance. C'est ce que promettait déjà l'indication à l'écran.
- *
- * La tolérance élargit chaque élément : viser un bouton avec le bout du
- * doigt, à deux mètres, demande une précision que le capteur n'a pas.
- */
-const MAINTIEN_S = 1.0;
-const TOLERANCE_PX = 16;
-
-/**
- * Déplacement toléré pendant le maintien, en pixels.
- *
- * L'indication promet « gardez la main immobile », et il faut l'exiger :
- * sans cela, une main qui balaie la grille lance la carte sur laquelle elle
- * s'attarde une seconde, sans que personne n'ait rien choisi. On ne compte
- * donc le maintien que tant que la main reste près de l'endroit où elle
- * s'est posée.
- *
- * Quarante pixels : au-delà du tremblement d'un bras tendu, en deçà d'un
- * déplacement d'une carte à l'autre.
- */
-const IMMOBILE_PX = 40;
 
 const FILTERS = [
     { id: 'all', label: 'Tous', match: () => true },
@@ -81,11 +47,6 @@ export class MenuHolo extends Game {
         this.focusIndex = 0;
         this.page = 0;
         this._renderedAt = 0;
-        this._vise = null;        // élément cliquable sous la main
-        this._maintien = 0;       // secondes passées dessus, main immobile
-        this._ancre = null;       // où la main s'est posée
-        this._pincait = false;
-        this._bloque = null;      // déjà validé, attend qu'on le quitte
         this._onKeyDown = (event) => this._handleKey(event);
     }
 
@@ -119,103 +80,6 @@ export class MenuHolo extends Game {
     // ==========================================================
     //  CONSTRUCTION
     // ==========================================================
-
-    update(dt) {
-        if (!this.root || this._launching) return;
-
-        const joueur = this.game.inputs.players?.[0];
-        const vise = this._elementVise(joueur);
-
-        if (vise !== this._vise) {
-            this._quitterVise();
-            this._vise = vise;
-            if (vise) {
-                vise.classList.add('is-pointed');
-                this.game.playSound('hover');
-
-                // La mise en avant suit la main comme elle suit le clavier :
-                // deux repères visuels concurrents dérouteraient.
-                const rang = this.cards?.indexOf(vise) ?? -1;
-                if (rang >= 0) {
-                    this.focusIndex = this.page * PER_PAGE + rang;
-                    this._applyFocus();
-                }
-            }
-        }
-
-        const pince = joueur?.isClicking === true;
-        const vientDePincer = pince && !this._pincait;
-        this._pincait = pince;
-
-        if (!vise) { this._maintien = 0; this._ancre = null; this._bloque = null; return; }
-
-        // Après une validation par maintien, il faut quitter l'élément avant
-        // de pouvoir le valider à nouveau : sinon une main posée sur un filtre
-        // le rejouerait indéfiniment.
-        if (this._bloque === vise) return;
-
-        // La main doit rester où elle s'est posée. Si elle s'en éloigne, le
-        // maintien repart de l'endroit où elle se trouve maintenant : le
-        // joueur qui promène sa main ne valide rien, celui qui vise et
-        // s'immobilise valide en une seconde.
-        if (!this._ancre || Math.hypot(joueur.x - this._ancre.x, joueur.y - this._ancre.y) > IMMOBILE_PX) {
-            this._ancre = { x: joueur.x, y: joueur.y };
-            this._maintien = 0;
-        }
-
-        this._maintien += dt;
-        vise.style.setProperty('--maintien',
-            Math.min(1, this._maintien / MAINTIEN_S).toFixed(3));
-
-        if (vientDePincer || this._maintien >= MAINTIEN_S) {
-            // Repère pour les épreuves : la jauge atteinte au moment de
-            // valider. Le temps réel ne distingue pas un pincement d'un
-            // maintien quand le navigateur bride ses images ; le temps de
-            // jeu, lui, le dit sans ambiguïté.
-            if (typeof window !== 'undefined') {
-                window.__jaugeAuLancement = Math.min(1, this._maintien / MAINTIEN_S);
-            }
-            this._bloque = vise;
-            this._maintien = 0;
-            vise.style.removeProperty('--maintien');
-            vise.click();
-        }
-    }
-
-    /** L'élément cliquable sous la main, le plus proche en cas de recouvrement. */
-    _elementVise(joueur) {
-        if (!joueur?.detected || !Number.isFinite(joueur.x)) return null;
-
-        // Les coordonnées virtuelles SONT des pixels CSS — `virtW` vaut
-        // `window.innerWidth` — donc comparables aux rectangles du DOM sans
-        // conversion. `elementFromPoint` serait plus court, mais les calques
-        // de rendu posés par-dessus intercepteraient le test.
-        const x = joueur.x;
-        const y = joueur.y;
-        let meilleur = null;
-        let meilleureDistance = Infinity;
-
-        for (const element of this.root.querySelectorAll('.interactive')) {
-            if (element.disabled) continue;
-            const r = element.getBoundingClientRect();
-            if (r.width === 0 || r.height === 0) continue;
-            if (x < r.left - TOLERANCE_PX || x > r.right + TOLERANCE_PX) continue;
-            if (y < r.top - TOLERANCE_PX || y > r.bottom + TOLERANCE_PX) continue;
-
-            const d = Math.hypot(x - (r.left + r.right) / 2, y - (r.top + r.bottom) / 2);
-            if (d < meilleureDistance) { meilleureDistance = d; meilleur = element; }
-        }
-        return meilleur;
-    }
-
-    _quitterVise() {
-        if (!this._vise) return;
-        this._vise.classList.remove('is-pointed');
-        this._vise.style.removeProperty('--maintien');
-        this._vise = null;
-        this._maintien = 0;
-        this._ancre = null;
-    }
 
     _build() {
         const root = document.createElement('div');
@@ -260,8 +124,9 @@ export class MenuHolo extends Game {
         }
 
         root.querySelector('.menu__random').addEventListener('click', () => this._launchRandom());
-        // L'indication vaut pour les deux sources : la main pilote le menu
-        // avec la Kinect comme avec la webcam.
+        // L'indication vaut pour les deux sources : le curseur virtuel du
+        // CursorController pilote le menu avec la Kinect comme avec la
+        // webcam, et seul le mode « fallback » s'en remet à la souris.
         root.querySelector('.menu__hint').textContent = this.game.inputs.mode === 'fallback'
             ? 'Clic pour valider · flèches et Entrée · ← → aux bords pour changer de page · C photo · R vidéo'
             : 'Pointez une carte : pincez, ou gardez la main immobile · ‹ › pour changer de page · C photo · R vidéo';
