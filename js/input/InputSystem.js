@@ -444,6 +444,28 @@ export class InputSystem {
         }
     }
 
+    /**
+     * Retourne le squelette Kinect horizontalement (touche K).
+     * @returns {boolean|null} le nouvel état, ou null sans Kinect
+     */
+    toggleKinectMirror() {
+        if (!this.kinect) {
+            console.log('🦴 Aucun pont Kinect : rien à inverser.');
+            return null;
+        }
+
+        this.kinect.mirror = !this.kinect.mirror;
+
+        // Les filtres de lissage tiennent une position qui vient de sauter à
+        // l'autre bout de l'écran : les laisser rattraper produirait un
+        // glissement de plusieurs dixièmes de seconde.
+        this._forgetPlayer(0);
+        this._forgetPlayer(1);
+
+        console.log(`🦴 Miroir Kinect : ${this.kinect.mirror ? 'ACTIVÉ' : 'désactivé'}`);
+        return this.kinect.mirror;
+    }
+
     /** Repart de zéro sur les moyennes : une mesure ne doit pas traîner l'ancienne. */
     resetMeasures() {
         const diag = this.diagnostics;
@@ -555,7 +577,19 @@ export class InputSystem {
             console.log('🦴 Pont Kinect de retour.');
         }
 
-        this._applyDetections(this.kinect.sample(), 'kinect', display, dt, p1, p2);
+        const detections = this.kinect.sample();
+
+        // Tracé par-dessus l'image caméra : c'est la seule façon de vérifier
+        // l'orientation. Si le squelette se superpose au corps, le repère
+        // est bon ; s'il part à l'opposé, il est inversé. Aucun raisonnement
+        // sur les conventions de repère ne remplace ce coup d'œil.
+        if (this.drawOverlays && this.feedbackCanvas.style.display !== 'none') {
+            for (const det of detections) {
+                if (det.active && det.pose) this.drawKinectPose(det.pose, display);
+            }
+        }
+
+        this._applyDetections(detections, 'kinect', display, dt, p1, p2);
     }
 
     /**
@@ -1096,12 +1130,21 @@ export class InputSystem {
                 // Joueur vraiment parti : on repart de zéro, sinon son
                 // prochain retour serait interpolé depuis une position
                 // périmée à l'autre bout de l'écran.
-                this._lastGoodPlayers[i] = null;
-                this._filters[i].reset();
-                this._zFilters[i].reset();
-                this._pinch[i].reset();
+                this._forgetPlayer(i);
             }
         });
+    }
+
+    /**
+     * Oublie tout ce qu'on gardait d'un joueur : position lissée, profondeur,
+     * état de pincement. Sans quoi son prochain retour serait interpolé
+     * depuis une position périmée, à l'autre bout de l'écran.
+     */
+    _forgetPlayer(index) {
+        this._lastGoodPlayers[index] = null;
+        this._filters[index].reset();
+        this._zFilters[index].reset();
+        this._pinch[index].reset();
     }
 
     // ==========================================================
@@ -1145,6 +1188,61 @@ export class InputSystem {
             ctx.lineTo(b.x, b.y);
         }
         ctx.stroke();
+    }
+
+    /**
+     * Squelette Kinect, les deux côtés de couleurs différentes et étiquetés.
+     *
+     * « Inversé » peut vouloir dire deux choses, qui n'ont pas le même
+     * remède : le pointeur part du mauvais côté de l'écran, ou bien les
+     * côtés gauche et droit sont intervertis. Lever la main droite et lire
+     * la lettre qui s'y affiche tranche en une seconde.
+     */
+    drawKinectPose(landmarks, display) {
+        const ctx = this.feedbackCtx;
+        const canvas = this.feedbackCanvas;
+        const at = (index) => {
+            const lm = landmarks[index];
+            if (!lm || !lm.visibility) return null;
+            return display.toFeedback(1 - lm.x, lm.y, canvas);
+        };
+
+        ctx.save();
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+
+        for (const { bones, color } of KINECT_BONES) {
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            for (const [i, j] of bones) {
+                const a = at(i);
+                const b = at(j);
+                if (!a || !b) continue;
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+            }
+            ctx.stroke();
+        }
+
+        // Les lettres, posées aux poignets : c'est le test décisif.
+        ctx.font = '700 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (const [index, letter, color] of [[15, 'G', COLOR_LEFT], [16, 'D', COLOR_RIGHT]]) {
+            const point = at(index);
+            if (!point) continue;
+
+            ctx.fillStyle = 'rgba(8, 12, 18, 0.75)';
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, 11, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = color;
+            ctx.fillText(letter, point.x, point.y);
+        }
+
+        ctx.restore();
     }
 
     drawFace(landmarks, display) {
@@ -1566,6 +1664,29 @@ function detectRenderer() {
 }
 
 /** Tracé du maillage facial pour la vignette de debug. */
+/** Ambre pour le côté gauche de la personne, cyan pour son côté droit. */
+const COLOR_LEFT = '#d9a441';
+const COLOR_RIGHT = '#5fc9d9';
+
+/**
+ * Os du squelette Kinect, en indices MediaPipe, groupés par côté.
+ * Le tronc reste neutre : il n'a pas de latéralité à montrer.
+ */
+const KINECT_BONES = [
+    {
+        color: 'rgba(180, 200, 215, 0.5)',
+        bones: [[11, 12], [11, 23], [12, 24], [23, 24], [0, 11], [0, 12]]
+    },
+    {
+        color: COLOR_LEFT,
+        bones: [[11, 13], [13, 15], [15, 19], [23, 25], [25, 27], [27, 31]]
+    },
+    {
+        color: COLOR_RIGHT,
+        bones: [[12, 14], [14, 16], [16, 20], [24, 26], [26, 28], [28, 32]]
+    }
+];
+
 const FACE_ZONES = [
     {
         color: 'rgba(200, 212, 222, 0.5)',

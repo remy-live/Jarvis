@@ -136,6 +136,23 @@ try {
     if (amplitude < 10) throw new Error(`pointeur figé (amplitude ${amplitude.toFixed(1)} px)`);
     console.log(`✓ pointeur mobile (amplitude ${amplitude.toFixed(0)} px)`);
 
+    // --- La bascule miroir inverse bien le pointeur ---
+    const avant = await page.evaluate(() => window.jarvis.inputs.players[0].x);
+    await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
+    await page.waitForTimeout(700);
+    const apres = await page.evaluate(() => ({
+        x: window.jarvis.inputs.players[0].x,
+        mirror: window.jarvis.inputs.kinect.mirror
+    }));
+    if (!apres.mirror) throw new Error('la bascule miroir n\'a pas pris');
+    if ((avant < joueur.virtW / 2) === (apres.x < joueur.virtW / 2)) {
+        throw new Error(`miroir sans effet : ${avant.toFixed(0)} puis ${apres.x.toFixed(0)}`);
+    }
+    console.log(`\u2713 miroir K : pointeur passé de ${avant.toFixed(0)} à ${apres.x.toFixed(0)}`);
+
+    await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
+    await page.waitForTimeout(400);
+
     const vraies = errors.filter(
         (error) => !/favicon|Download error|net::ERR_|XNNPACK|TensorFlow Lite|^INFO:/i.test(error)
     );

@@ -389,6 +389,31 @@ export class DebugPanel {
         detectorRow.appendChild(detectorGroup);
         this.body.appendChild(detectorRow);
 
+        // --- Miroir Kinect ---
+        const mirrorRow = document.createElement('div');
+        mirrorRow.className = 'debug-row';
+        mirrorRow.innerHTML = '<span class="debug-label">Miroir Kinect</span>';
+
+        const mirrorGroup = document.createElement('span');
+        mirrorGroup.className = 'debug-value debug-group';
+
+        this._mirrorButton = document.createElement('button');
+        this._mirrorButton.type = 'button';
+        this._mirrorButton.className = 'debug-chip';
+        this._mirrorButton.textContent = 'Inverser';
+        this._mirrorButton.addEventListener('click', () => {
+            this.engine.inputs.toggleKinectMirror();
+            this._paint(true);
+        });
+
+        const mirrorHint = document.createElement('span');
+        mirrorHint.className = 'debug-status';
+        mirrorHint.textContent = 'levez la main droite : le rond doit afficher D';
+
+        mirrorGroup.append(this._mirrorButton, mirrorHint);
+        mirrorRow.appendChild(mirrorGroup);
+        this.body.appendChild(mirrorRow);
+
         // --- Banc d'essai ---
         const benchRow = document.createElement('div');
         benchRow.className = 'debug-row';
@@ -454,6 +479,9 @@ export class DebugPanel {
         for (const kind of KINDS) {
             this._detectorButtons[kind].classList.toggle('is-on', state[kind]);
         }
+
+        this._mirrorButton.disabled = !inputs.kinect;
+        this._mirrorButton.classList.toggle('is-on', !!inputs.kinect?.mirror);
     }
 
     async _copy(button) {
@@ -540,6 +568,14 @@ export class DebugPanel {
                             }
                             if (mode === 'vision') return 'webcam + MediaPipe';
                             return { text: 'souris / clavier', level: 'warn' };
+                        }
+                    },
+                    {
+                        label: 'Miroir Kinect',
+                        get: () => {
+                            const kinect = inputs().kinect;
+                            if (!kinect) return '—';
+                            return kinect.mirror ? 'inversé (touche K)' : 'normal (touche K pour inverser)';
                         }
                     },
                     {

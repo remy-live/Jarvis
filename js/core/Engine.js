@@ -73,6 +73,11 @@ export class Engine {
             case 'f': this.stats.toggle(); break;
             // `D` est déjà pris : il penche la tête en mode souris.
             case 'i': this.debug.toggle(); break;
+
+            // Retourne le squelette Kinect horizontalement, en direct.
+            // L'équivalence des repères entre la Kinect et MediaPipe se
+            // vérifie à l'œil sur la borne, pas sur le papier.
+            case 'k': this.inputs.toggleKinectMirror(); break;
             default: break;
         }
     }

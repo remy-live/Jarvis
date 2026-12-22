@@ -122,6 +122,7 @@ un duel tout seul.
 | `V` | Vignette caméra ↔ plein écran |
 | `F` | Compteur FPS et coût de l'IA |
 | `I` | Zone de diagnostic : délégué obtenu, coût par détecteur, débit mesuré, et un banc d'essai qui chronomètre les trois modèles sur GPU puis sur processeur |
+| `K` | Inverse le squelette Kinect horizontalement (vérification d'orientation) |
 
 ### En mode souris
 

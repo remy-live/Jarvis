@@ -57,6 +57,17 @@ export class KinectInput {
     constructor(options = {}) {
         this.port = options.port || CONFIG.kinect?.port || 8181;
 
+        /**
+         * Inversion horizontale, appliquée à la source pour que le squelette,
+         * la main et le pointeur restent d'accord entre eux.
+         *
+         * La Kinect projette ses articulations dans son image couleur, non
+         * miroitée comme une photo — donc dans le repère de MediaPipe, et
+         * cette bascule devrait rester à false. Elle existe parce que
+         * l'équivalence se vérifie à l'œil, pas par le raisonnement.
+         */
+        this.mirror = options.mirror ?? CONFIG.kinect?.mirror ?? false;
+
         this.socket = null;
         this.connected = false;
         this.bodies = [];
@@ -200,7 +211,7 @@ export class KinectInput {
             if (!joint || joint.nx === undefined) continue;
 
             const point = pose[POSE_MAP[name]];
-            point.x = joint.nx;
+            point.x = this._nx(joint);
             point.y = joint.ny;
 
             // Une articulation déduite plutôt que vue reste utilisable mais
@@ -261,6 +272,11 @@ export class KinectInput {
         };
     }
 
+    /** Abscisse d'une articulation, inversée ou non selon le réglage. */
+    _nx(joint) {
+        return this.mirror ? 1 - joint.nx : joint.nx;
+    }
+
     _handOf(joints, side, state) {
         const tip = joints[`handTip${side}`];
         const palm = joints[`hand${side}`];
@@ -269,9 +285,9 @@ export class KinectInput {
         if (!palm || palm.nx === undefined) return null;
 
         const point = (joint, fallback) =>
-            joint && joint.nx !== undefined ? { x: joint.nx, y: joint.ny } : fallback;
+            joint && joint.nx !== undefined ? { x: this._nx(joint), y: joint.ny } : fallback;
 
-        const palmPoint = { x: palm.nx, y: palm.ny };
+        const palmPoint = { x: this._nx(palm), y: palm.ny };
         return {
             palm: palmPoint,
             tip: point(tip, palmPoint),

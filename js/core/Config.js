@@ -100,6 +100,14 @@ export const CONFIG = {
 
         port: 8181,
 
+        // Inverse horizontalement le squelette reçu. La Kinect projette ses
+        // articulations dans son image couleur, non miroitée comme une
+        // photo — donc dans le même repère que MediaPipe, et la bascule
+        // devrait rester à false. Elle existe parce que cette équivalence
+        // se vérifie à l'œil sur la borne, pas par le raisonnement : la
+        // touche K la retourne en direct.
+        mirror: false,
+
         // Temps laissé au pont pour se manifester au démarrage. Au-delà,
         // on considère qu'il n'y en a pas et on passe à la webcam : mieux
         // vaut une borne qui démarre qu'une borne qui attend.
