@@ -94,6 +94,11 @@ namespace KinectBridge
             {
                 listener = new HttpListener();
                 listener.Prefixes.Add("http://localhost:" + port + "/");
+                // HttpListener compare l'en-tête Host au préfixe : sans cette
+                // seconde entrée, une page qui demande 127.0.0.1 se voit
+                // refuser alors que le port répond, et conclut que le pont
+                // est absent.
+                listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
                 listener.Start();
             }
             catch (HttpListenerException error)

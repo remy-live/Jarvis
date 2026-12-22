@@ -377,6 +377,19 @@ server.on('upgrade', (req, socket) => {
 
 // Sans hôte explicite, Node écoute en IPv4 et IPv6 : Chromium résout
 // « localhost » en ::1 et ne trouvait rien sur 127.0.0.1 seul.
+// Le vrai pont est un HttpListener .NET : il compare l'en-tête Host à ses
+// préfixes et REFUSE un nom d'hôte qu'il n'a pas déclaré. Un faux pont qui
+// accepte tout laisserait passer une page qui demande le mauvais nom — le
+// défaut qui a fait croire le pont absent pendant que son squelette
+// marchait. On reproduit donc la contrainte.
+const HOTES_ACCEPTES = new Set(['localhost', '127.0.0.1']);
+server.on('request', (req, res) => {
+    const hote = String(req.headers.host || '').split(':')[0];
+    if (!HOTES_ACCEPTES.has(hote)) {
+        res.writeHead(400).end('400 Hôte non déclaré');
+    }
+});
+
 server.listen(PORT, () => {
     console.log(`Faux pont Kinect${LEGACY ? ' (mode PÉRIMÉ)' : ''} sur ws://localhost:${PORT}/ — Ctrl+C pour arrêter.`);
 });

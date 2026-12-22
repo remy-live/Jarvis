@@ -253,7 +253,13 @@ const socketsOuverts = { couleur: false, profondeur: false };
 const reveils = [];
 
 function brancherFlux(chemin, nom, surBlob) {
-    const url = (CONFIG.kinect?.url || 'ws://127.0.0.1:8181').replace(/\/$/, '') + chemin;
+    // IMPÉRATIF : le même nom d'hôte que KinectInput. Le pont écoute sur
+    // « http://localhost:<port>/ », et HttpListener compare l'en-tête Host
+    // au préfixe : une demande à 127.0.0.1 est refusée alors que le port
+    // répond. C'est ce qui faisait croire le pont absent pendant que son
+    // flux de squelette marchait.
+    const port = CONFIG.kinect?.port || 8181;
+    const url = `ws://localhost:${port}${chemin}`;
     let socket = null;
     let attente = 1000;
     let prevenu = false;
@@ -459,8 +465,12 @@ function boucle(timestamp) {
     if (couches.fond) {
         ctx.save();
         if (miroir) { ctx.translate(vue.width, 0); ctx.scale(-1, 1); }
-        if (inputs.mode === 'kinect' && imageCouleur) {
-            ctx.drawImage(imageCouleur, 0, 0, vue.width, vue.height);
+        if (inputs.mode === 'kinect') {
+            // Surtout pas la webcam en repli : le squelette vient du capteur
+            // Kinect, qui ne vise ni au même endroit ni avec le même champ.
+            // Les superposer donnait un squelette « hyper décalé » qu'on
+            // prenait pour un défaut de miroir.
+            if (imageCouleur) ctx.drawImage(imageCouleur, 0, 0, vue.width, vue.height);
         } else if (inputs.video?.readyState >= 2) {
             ctx.drawImage(inputs.video, 0, 0, vue.width, vue.height);
         }
@@ -779,9 +789,22 @@ rendreEndurance();
  */
 function majBandeau() {
     const b = $('bandeau');
-    const pontAbsent = !socketsOuverts.couleur && !socketsOuverts.profondeur;
+    const imagesAbsentes = !socketsOuverts.couleur && !socketsOuverts.profondeur;
+    // Le squelette et les images arrivent par des voies distinctes : le pont
+    // peut très bien fournir l'un sans l'autre, et annoncer « pont absent »
+    // dans ce cas envoie chercher la panne au mauvais endroit.
+    const pontAbsent = inputs.mode !== 'kinect' && imagesAbsentes;
 
-    if (inputs.mode === 'kinect' && !pontAbsent) { b.className = ''; return; }
+    if (inputs.mode === 'kinect' && !imagesAbsentes) { b.className = ''; return; }
+
+    if (inputs.mode === 'kinect' && imagesAbsentes) {
+        b.innerHTML = 'Le pont fournit le squelette mais PAS ses images — '
+            + 'le fond reste vide pour ne pas superposer deux caméras '
+            + 'différentes. Vérifiez que le pont est en version 2 '
+            + '(<code>Version du pont : 2</code> à son démarrage).';
+        b.className = 'visible';
+        return;
+    }
 
     if (pontAbsent) {
         b.innerHTML = 'Pont Kinect absent — pas de squelette, pas de profondeur. '

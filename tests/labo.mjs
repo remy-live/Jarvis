@@ -57,6 +57,20 @@ if (!/\d+\/s/.test(source['pont couleur'])) {
 if (!/\d+\/s/.test(source['pont profondeur'])) {
     throw new Error(`flux profondeur non reçu : ${source['pont profondeur']}`);
 }
+// Le pont n'écoute que sur les noms d'hôte qu'il a déclarés. La page doit
+// employer le MÊME que KinectInput, sinon le port répond mais la demande
+// est refusée — et la page conclut à tort que le pont est absent.
+const hotes = await page.evaluate(() => {
+    const vus = new Set();
+    for (const entree of performance.getEntriesByType('resource')) {
+        if (/:8181/.test(entree.name)) vus.add(new URL(entree.name).hostname);
+    }
+    return [...vus];
+});
+if (hotes.length > 1) {
+    throw new Error(`la page interroge le pont sous plusieurs noms : ${hotes.join(', ')}`);
+}
+
 console.log(`✓ flux reçus — couleur ${source['pont couleur']}`
     + ` · profondeur ${source['pont profondeur']}`);
 
