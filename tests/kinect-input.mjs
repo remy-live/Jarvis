@@ -132,6 +132,14 @@ try {
     }
     console.log(`✓ inclinaison fidèle (${angle.toFixed(1)}° pour 12° imposés)`);
 
+    // --- Chauffe de l'échelle ---
+    // Le rapport visage/squelette est une médiane sur dix secondes. Le faux
+    // pont grimace un quart du temps dès la première image, ce qu'aucun
+    // joueur réel ne fait avant que la partie commence : on laisse donc la
+    // médiane se remplir, comme elle le ferait devant un visage neutre.
+    await page.waitForTimeout(11000);
+    console.log('✓ médiane d\'échelle remplie');
+
     // --- Le bruit du capteur est bien amorti ---
     // Le faux pont secoue ses points de ±0,004 (environ 8 px) et son visage
     // est par ailleurs immobile : tout ce qui bouge en sortie vient de là.
@@ -154,7 +162,7 @@ try {
 
     // Sans lissage, l'amplification porterait ce bruit à une quinzaine de
     // pixels. Le seuil vérifie l'amortissement, pas une valeur exacte.
-    if (ecart > 6) {
+    if (ecart > 4) {
         throw new Error(`front instable : ${ecart.toFixed(1)} px d'écart-type, lissage inopérant`);
     }
     console.log(`✓ bruit amorti (front à ${ecart.toFixed(1)} px d'écart-type)`);
@@ -197,6 +205,49 @@ try {
         throw new Error(`${sauts} sauts du pointeur sur ${trace.length} relevés : hystérésis inopérante`);
     }
     console.log(`✓ pointage stable (${sauts} saut(s) sur ${trace.length} relevés)`);
+
+    // --- L'échelle du visage ignore les expressions ---
+    // Le masque tire TOUTE sa taille de la distance front→menton. Le faux
+    // pont resserre l'écart des yeux de 15 % quand la bouche s'ouvre, comme
+    // le capteur semble le faire : la médiane doit absorber ces à-coups.
+    const mesures = [];
+    for (let i = 0; i < 60; i++) {
+        mesures.push(await page.evaluate(() => {
+            const raw = window.jarvis.inputs.players[0].face.raw;
+            const d = (a, b) => Math.hypot(
+                (raw[a].x - raw[b].x) * 1920, (raw[a].y - raw[b].y) * 1080);
+            return {
+                hauteur: d(10, 152),
+                largeur: d(234, 454),
+                bouche: d(13, 14) / d(10, 152),
+                ouverte: window.jarvis.inputs.players[0].face.mouthOpen
+            };
+        }));
+        await page.waitForTimeout(80);
+    }
+
+    const hauteurs = mesures.map((m) => m.hauteur);
+    const variation = (Math.max(...hauteurs) - Math.min(...hauteurs)) / moyenne(hauteurs);
+    if (variation > 0.06) {
+        throw new Error(
+            `la taille du visage varie de ${(variation * 100).toFixed(1)} % : le masque respire avec la bouche`);
+    }
+    console.log(`✓ échelle stable (${(variation * 100).toFixed(1)} % de variation)`);
+
+    // La largeur venait de deux indices jamais renseignés : elle valait zéro.
+    if (!mesures.every((m) => m.largeur > 20)) {
+        throw new Error('largeur du visage nulle : les joues ne sont pas renseignées');
+    }
+    console.log(`✓ joues renseignées (largeur ${Math.round(moyenne(mesures.map((m) => m.largeur)))} px)`);
+
+    // Grimaces exige mouthOpen > 0,24 ; l'ancien écart plafonnait à 0,225.
+    const ouvertes = mesures.filter((m) => m.ouverte);
+    if (!ouvertes.length) throw new Error('aucun relevé bouche ouverte');
+    const metrique = Math.max(...ouvertes.map((m) => m.bouche));
+    if (metrique <= 0.24) {
+        throw new Error(`bouche ouverte mesurée ${metrique.toFixed(3)} : sous le seuil 0,24 du jeu`);
+    }
+    console.log(`✓ bouche ouverte franchit le seuil du jeu (${metrique.toFixed(3)} > 0,24)`);
 
     // --- Les expressions arrivent jusqu'au contrat joueur ---
     const bouches = [];
@@ -254,21 +305,39 @@ try {
     console.log(`✓ pointeur mobile (amplitude ${amplitude.toFixed(0)} px)`);
 
     // --- La bascule miroir inverse bien le pointeur ---
-    const avant = await page.evaluate(() => ({
-        x: window.jarvis.inputs.players[0].x,
-        mirror: window.jarvis.inputs.kinect.mirror
-    }));
+    //
+    // Comparer deux positions instantanées rendait ce test tributaire de la
+    // phase du bras : si la main passe près du milieu de l'écran, l'inverser
+    // ne la fait pas changer de côté, et le test criait au défaut. On moyenne
+    // donc sur un tour complet du bras du faux pont — 2π/1,2 ≈ 5,24 s — ce
+    // qui donne une position de référence que le balancement ne déplace plus.
+    const PERIODE_BRAS = 5240;
+    const moyennePointeur = async () => {
+        const vus = [];
+        const fin = Date.now() + PERIODE_BRAS;
+        while (Date.now() < fin) {
+            vus.push(await page.evaluate(() => window.jarvis.inputs.players[0].x));
+            await page.waitForTimeout(60);
+        }
+        return moyenne(vus);
+    };
+
+    const mirroirAvant = await page.evaluate(() => window.jarvis.inputs.kinect.mirror);
+    const avant = await moyennePointeur();
     await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
-    await page.waitForTimeout(700);
-    const apres = await page.evaluate(() => ({
-        x: window.jarvis.inputs.players[0].x,
-        mirror: window.jarvis.inputs.kinect.mirror
-    }));
-    if (apres.mirror === avant.mirror) throw new Error('la bascule miroir n\'a pas pris');
-    if ((avant.x < joueur.virtW / 2) === (apres.x < joueur.virtW / 2)) {
-        throw new Error(`miroir sans effet : ${avant.x.toFixed(0)} puis ${apres.x.toFixed(0)}`);
+    await page.waitForTimeout(500);
+    const apres = await moyennePointeur();
+
+    if (await page.evaluate(() => window.jarvis.inputs.kinect.mirror) === mirroirAvant) {
+        throw new Error('la bascule miroir n\'a pas pris');
     }
-    console.log(`\u2713 miroir K : pointeur passé de ${avant.x.toFixed(0)} à ${apres.x.toFixed(0)}`);
+
+    const attendu = joueur.virtW - avant;
+    if (Math.abs(apres - attendu) > 90) {
+        throw new Error(
+            `miroir incorrect : ${apres.toFixed(0)} au lieu de ${attendu.toFixed(0)} (avant ${avant.toFixed(0)})`);
+    }
+    console.log(`\u2713 miroir K : pointeur passé de ${avant.toFixed(0)} à ${apres.toFixed(0)} sur ${joueur.virtW}`);
 
     await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
     await page.waitForTimeout(400);

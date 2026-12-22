@@ -79,6 +79,34 @@ const Y_SQUARE = 9 / 16;
  */
 const POSE_SMOOTHING = { minCutoff: 1.5, beta: 0.05 };
 
+/** Mesures d'échelle conservées quand le squelette manque : deux secondes. */
+const SPAN_WINDOW = 120;
+
+/**
+ * Mesures conservées pour le rapport visage/squelette : dix secondes.
+ *
+ * Long à dessein. Ce rapport ne dépend que de la personne, donc sa médiane
+ * n'a aucune raison de réagir vite ; et plus la fenêtre est longue, plus le
+ * visage neutre y domine les grimaces.
+ */
+const RATIO_WINDOW = 600;
+
+/**
+ * Médiane glissante : ajoute une mesure et rend la valeur médiane.
+ *
+ * Préférée à une moyenne parce qu'elle ignore les écarts passagers au lieu
+ * de les diluer. Une bouche ouverte une seconde sur deux ne déplace pas la
+ * médiane ; un pas en avant, si.
+ */
+function mediane(fenetre, valeur, taille) {
+    fenetre.push(valeur);
+    if (fenetre.length > taille) fenetre.shift();
+
+    const triee = [...fenetre].sort((a, b) => a - b);
+    const milieu = triee.length >> 1;
+    return triee.length % 2 ? triee[milieu] : (triee[milieu - 1] + triee[milieu]) / 2;
+}
+
 /**
  * Avance qu'une main doit prendre sur l'autre pour lui ravir le pointage,
  * en fraction de la hauteur d'image. Trois pour cent valent une trentaine
@@ -91,6 +119,13 @@ function newFaceFilters() {
         cx: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
         cy: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
         span: new OneEuroFilter({ minCutoff: 0.25, beta: 0.003 }),
+
+        // L'étalon tête-cou est court — quatre centièmes de largeur
+        // d'image — donc le tremblement des deux articulations y pèse
+        // près de cinq pour cent. Il ne varie pourtant qu'avec
+        // l'éloignement, donc on le filtre fermement avant de bâtir
+        // l'échelle dessus.
+        headNeck: new OneEuroFilter({ minCutoff: 0.3, beta: 0.004 }),
         cos: new OneEuroFilter({ minCutoff: 0.3, beta: 0.004 }),
         sin: new OneEuroFilter({ minCutoff: 0.3, beta: 0.004 })
     };
@@ -152,7 +187,9 @@ export class KinectInput {
             face: makePoints(FACE_POINTS),
             faceFrame: newFaceFilters(),
             poseFilters: [],
-            side: null
+            side: null,
+            spans: [],
+            ratios: []
         }));
 
         this._retryTimer = null;
@@ -271,6 +308,8 @@ export class KinectInput {
             this._buffers[free].faceFrame = newFaceFilters();
             this._buffers[free].poseFilters = [];
             this._buffers[free].side = null;
+            this._buffers[free].spans = [];
+            this._buffers[free].ratios = [];
         }
 
         return this._slots.map((id) => (id ? tracked.get(id) : null));
@@ -411,7 +450,29 @@ export class KinectInput {
         const f = buffer.faceFrame;
         const cx = f.cx.filter(this._nx(nose), dt);
         const cy = f.cy.filter(nose.ny * Y_SQUARE, dt);
-        const span = f.span.filter(brut, dt);
+
+        // L'ÉCHELLE NE VIENT PAS DU VISAGE.
+        //
+        // Le masque tire toute sa taille de la distance front-menton, donc
+        // de cette échelle. La prendre sur l'écart des yeux la rendait
+        // tributaire de l'expression : le capteur paraît réévaluer cet écart
+        // quand la mâchoire tombe, et le masque changeait de taille à chaque
+        // bouche ouverte. Une médiane ne suffit pas — un joueur peut tenir
+        // la bouche ouverte plusieurs secondes, et la médiane finit par
+        // suivre.
+        //
+        // On la prend donc sur le SQUELETTE, tête-cou, qu'aucune grimace ne
+        // touche. Reste à la convertir en largeur de visage : le rapport
+        // entre les deux est propre à la personne, et sa médiane sur dix
+        // secondes s'en tient au visage neutre, qui domine forcément. Le
+        // résultat suit un rapprochement sans retard, puisque la distance
+        // tête-cou, elle, est immédiate.
+        const mesure = this._headNeck(body.joints || {});
+        const hn = mesure ? f.headNeck.filter(mesure, dt) : null;
+        const span = f.span.filter(
+            hn ? mediane(buffer.ratios, brut / hn, RATIO_WINDOW) * hn
+               : mediane(buffer.spans, brut, SPAN_WINDOW),
+            dt);
 
         // Le cosinus et le sinus lissés séparément ne forment plus un
         // vecteur unitaire : on le renormalise.
@@ -445,6 +506,12 @@ export class KinectInput {
         place(159, -1, -0.55 - gapRight / 2);
         place(145, -1, -0.55 + gapRight / 2);
 
+        // Joues : non mesurées, mais le masque y lit sa largeur. Sans
+        // elles, les deux indices restaient au centre de l'image et la
+        // largeur valait zéro.
+        place(234, -1.45, 0.1);
+        place(454, 1.45, 0.1);
+
         // Sourcils, qu'aucun capteur ne mesure ici : posés au-dessus des
         // yeux pour que les jeux qui les lisent trouvent une valeur plausible.
         place(105, -1, -1.05);
@@ -465,12 +532,37 @@ export class KinectInput {
             place(61, -width, 0.85);
         }
 
+        // L'écart doit dépasser 0,24 fois la hauteur du visage, seuil que
+        // Grimaces exige pour valider la bouche ouverte. La hauteur valant
+        // quatre écarts d'yeux, 0,9 n'en donnait que 0,225 : la grimace
+        // était inatteignable. 1,3 laisse une marge franche.
         const mouthOpen = dit('mouthOpen');
-        const gap = mouthOpen ? 0.9 : 0.06;
+        const gap = mouthOpen ? 1.3 : 0.06;
         place(13, 0, 0.85 - gap / 2);
         place(14, 0, 0.85 + gap / 2);
 
         return { points, mouthOpen };
+    }
+
+    /**
+     * Distance tête-cou, en unités carrées, ou null.
+     *
+     * Sert d'étalon d'échelle au visage : elle varie avec l'éloignement et
+     * avec rien d'autre. Le cou manquant, on se rabat sur spineShoulder,
+     * qui en est voisin.
+     */
+    _headNeck(joints) {
+        const head = joints.head;
+        const base = joints.neck || joints.spineShoulder;
+        if (!head || !base || head.nx === undefined || base.nx === undefined) return null;
+
+        const dx = head.nx - base.nx;
+        const dy = (head.ny - base.ny) * Y_SQUARE;
+        const d = Math.hypot(dx, dy);
+
+        // Sous ce seuil la mesure n'est que du bruit : mieux vaut l'écarter
+        // que de bâtir une échelle dessus.
+        return d > 0.004 ? d : null;
     }
 
     /** Abscisse d'une articulation, inversée ou non selon le réglage. */

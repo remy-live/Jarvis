@@ -125,8 +125,14 @@ function face(time) {
     // capteur. Les coordonnées normalisées ne sont pas carrées : sans
     // correction d'aspect, le côté web lirait 1,78 fois cet angle.
     const rad = (TILT_DEG * Math.PI) / 180;
-    const dx = ecart * Math.cos(rad);
-    const dy = (ecart * Math.sin(rad)) / Y_SQUARE;
+
+    // Le capteur semble réévaluer l'écart des yeux quand la mâchoire tombe
+    // — c'est ce qui faisait changer le masque de taille à chaque bouche
+    // ouverte sur la borne. On l'imite franchement, à 15 %, pour éprouver
+    // la médiane qui doit l'absorber.
+    const deforme = phase === 1 ? 0.85 : 1;
+    const dx = ecart * deforme * Math.cos(rad);
+    const dy = (ecart * deforme * Math.sin(rad)) / Y_SQUARE;
 
     return {
         mouthOpen: phase === 1 ? 'yes' : 'no',

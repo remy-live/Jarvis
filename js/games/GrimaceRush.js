@@ -306,7 +306,11 @@ export class GrimaceRush extends Game {
 
         for (const face of this.faces) {
             const raw = this.game.inputs.players[face.id]?.face?.raw;
-            if (raw) drawMask(ctx, raw, display, kind);
+            // L'ouverture mesurée anime la bouche de l'écureuil. Elle
+            // n'était pas transmise, de sorte que le masque restait figé.
+            if (raw) drawMask(ctx, raw, display, kind, {
+                mouthOpen: Math.min(1, (face.metrics?.mouthOpen || 0) / 0.35)
+            });
         }
     }
 
