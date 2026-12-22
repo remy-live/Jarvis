@@ -400,15 +400,9 @@ function distance(body) {
     if (!joints) return ['—', ''];
 
     // spineBase sort du cadre dès que le joueur est trop près, et sa
-    // profondeur devient alors fantaisiste. On prend la première
-    // articulation du tronc réellement vue.
-    const source = ['spineShoulder', 'head', 'spineMid', 'neck', 'spineBase']
-        .map((nom) => joints[nom])
-        .find((p) => p && !p.inferred && p.ny >= 0 && p.ny <= 1);
-
-    if (!source) return ['aucune articulation fiable', 'bad'];
-
-    const z = source.z;
+    // profondeur devient alors fantaisiste.
+    const z = profondeurFiable(body);
+    if (z === null) return ['aucune articulation fiable', 'bad'];
     const texte = `${z.toFixed(2)} m`;
 
     // Champ vertical de 60° : la hauteur visible vaut environ 1,15 × la
@@ -435,14 +429,32 @@ function visee(body) {
     if (!tete || tete.ny === undefined) return ['—', ''];
 
     const hauteur = `tête à ${(tete.ny * 100).toFixed(0)} % de la hauteur`;
+    if (tete.ny <= 0.30) {
+        return tete.ny < 0.02 ? [`${hauteur} — tête au bord supérieur`, 'warn'] : [hauteur, ''];
+    }
 
-    if (tete.ny > 0.30) {
-        return [`${hauteur} — capteur visé TROP HAUT, inclinez-le vers le bas`, 'bad'];
-    }
-    if (tete.ny < 0.02) {
-        return [`${hauteur} — tête au bord, capteur visé trop bas`, 'warn'];
-    }
-    return [hauteur, ''];
+    // Une tête au centre de l'image signifie que l'axe du capteur passe à
+    // hauteur de tête : il vise donc au-dessus du milieu du corps, et les
+    // jambes tombent hors cadre. Reculer n'y suffit pas — un capteur
+    // horizontal placé à hauteur de tête voit toujours autant au-dessus
+    // qu'au-dessous d'elle, et il faudrait près de trois mètres pour que le
+    // sol entre dans le champ. L'incliner est le vrai remède.
+    const z = profondeurFiable(body);
+    const recul = (z !== null && z < 2.0) ? ' (et reculez aussi)' : '';
+
+    return [`${hauteur} — capteur visé trop haut, inclinez-le vers le bas${recul}`, 'bad'];
+}
+
+/** Profondeur de la première articulation du tronc réellement vue. */
+function profondeurFiable(body) {
+    const joints = body?.joints;
+    if (!joints) return null;
+
+    const source = ['spineShoulder', 'head', 'spineMid', 'neck', 'spineBase']
+        .map((nom) => joints[nom])
+        .find((p) => p && !p.inferred && p.ny >= 0 && p.ny <= 1);
+
+    return source ? source.z : null;
 }
 
 /** Des articulations sous le bord bas de l'image = corps coupé. */
@@ -479,8 +491,10 @@ function rafraichir() {
             : versionPont >= 2 ? `${versionPont} (flux d'images)`
             : `${versionPont} — PÉRIMÉE, relancez le pont`,
          versionPont !== null && versionPont < 2 ? 'bad' : ''],
-        ['Squelettes', `${debits.corps}/s · ${compteurs.corps} reçus`,
-         debits.corps < 20 ? 'warn' : ''],
+        ['Squelettes', debits.corps < 22 && (debits.couleur || debits.profondeur)
+            ? `${debits.corps}/s — ralenti par l'encodage des images ci-dessous`
+            : `${debits.corps}/s · ${compteurs.corps} reçus`,
+         debits.corps < 22 ? 'warn' : ''],
         ligneImage('Couleur', debits.couleur, octetsCouleur, texteRecuSur.couleur),
         ligneImage('Profondeur', debits.profondeur, octetsProfondeur, texteRecuSur.profondeur),
         ['Miroir affichage', miroir ? 'activé' : 'désactivé']
