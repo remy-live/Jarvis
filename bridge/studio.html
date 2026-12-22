@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinect — zone de test</title>
+<style>
+    :root { color-scheme: dark; }
+
+    * { box-sizing: border-box; }
+
+    body {
+        margin: 0;
+        padding: 18px;
+        background: #0b0f14;
+        color: #e2e8f0;
+        font: 13px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    header {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 14px;
+    }
+    h1 { font-size: 14px; letter-spacing: 0.1em; margin: 0 10px 0 0; font-weight: 600; }
+
+    #etat {
+        padding: 4px 12px;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        border-radius: 4px;
+    }
+    #etat[data-ok="oui"] { color: #7ec98f; border-color: rgba(126, 201, 143, 0.5); }
+    #etat[data-ok="non"] { color: #e0706a; border-color: rgba(224, 112, 106, 0.5); }
+
+    button {
+        font: inherit;
+        font-size: 12px;
+        color: rgba(226, 232, 240, 0.8);
+        background: rgba(148, 163, 184, 0.1);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 3px;
+        padding: 3px 11px;
+        cursor: pointer;
+    }
+    button:hover { background: rgba(148, 163, 184, 0.2); }
+    button.is-on { color: #0b0f14; background: #8fa6b8; border-color: #8fa6b8; }
+
+    .vues {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+        gap: 14px;
+        margin-bottom: 16px;
+    }
+
+    figure { margin: 0; }
+    figcaption {
+        color: rgba(226, 232, 240, 0.5);
+        font-size: 11px;
+        letter-spacing: 0.07em;
+        margin-bottom: 5px;
+    }
+    canvas {
+        width: 100%;
+        background: #06090d;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 5px;
+        display: block;
+    }
+
+    .grilles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+        gap: 16px;
+    }
+
+    h2 {
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        color: rgba(226, 232, 240, 0.45);
+        font-weight: 600;
+        margin: 0 0 6px;
+        padding-bottom: 4px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+    }
+
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    td { padding: 2px 0; vertical-align: top; }
+    td:first-child { color: rgba(226, 232, 240, 0.5); padding-right: 12px; white-space: nowrap; }
+    td:last-child { color: #cbd5e1; }
+    tr[data-level="bad"] td:last-child { color: #e0706a; }
+    tr[data-level="warn"] td:last-child { color: #d9a441; }
+
+    .aide {
+        margin-top: 16px;
+        padding: 10px 13px;
+        border-left: 2px solid rgba(148, 163, 184, 0.3);
+        color: rgba(226, 232, 240, 0.55);
+        font-size: 12px;
+    }
+    code { color: #8fa6b8; }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>KINECT — ZONE DE TEST</h1>
+    <span id="etat">connexion…</span>
+    <button type="button" id="btn-miroir">Miroir</button>
+    <button type="button" id="btn-copier">Copier le relevé</button>
+</header>
+
+<div class="vues">
+    <figure>
+        <figcaption>CAMÉRA COULEUR + SQUELETTE (même capteur, donc la superposition fait foi)</figcaption>
+        <canvas id="vue-couleur" width="640" height="360"></canvas>
+    </figure>
+    <figure>
+        <figcaption>PROFONDEUR (clair = proche, noir = hors portée)</figcaption>
+        <canvas id="vue-profondeur" width="512" height="424"></canvas>
+    </figure>
+</div>
+
+<div class="grilles">
+    <section>
+        <h2>FLUX</h2>
+        <table id="t-flux"></table>
+    </section>
+    <section>
+        <h2>CORPS</h2>
+        <table id="t-corps"></table>
+    </section>
+    <section>
+        <h2>MAINS</h2>
+        <table id="t-mains"></table>
+    </section>
+    <section>
+        <h2>ARTICULATIONS CLÉS</h2>
+        <table id="t-joints"></table>
+    </section>
+</div>
+
+<div class="aide">
+    <strong>Test d'orientation.</strong> Levez la main droite. Le rond sur votre poignet
+    doit afficher <code>D</code> et être cyan. Si c'est <code>G</code> en ambre, les côtés
+    sont intervertis côté pont. Le bouton <em>Miroir</em> n'affecte que cet affichage ;
+    la borne a son propre réglage sur la touche <code>K</code>.
+</div>
+
+<script>
+const PORT = 8181;
+
+const couleur = document.getElementById('vue-couleur');
+const ctxC = couleur.getContext('2d');
+const profondeur = document.getElementById('vue-profondeur');
+const ctxP = profondeur.getContext('2d');
+const etat = document.getElementById('etat');
+
+let miroir = true;   // convention borne : l'image se lit comme un miroir
+let corps = [];
+let imageCouleur = null;
+
+const compteurs = { corps: 0, couleur: 0, profondeur: 0 };
+const debits = { corps: 0, couleur: 0, profondeur: 0 };
+let octetsCouleur = 0;
+let octetsProfondeur = 0;
+let dernierCorpsRecu = 0;
+
+const COLOR_LEFT = '#d9a441';
+const COLOR_RIGHT = '#5fc9d9';
+const NEUTRE = 'rgba(190, 208, 222, 0.6)';
+
+/** Os, groupés par côté, pour que « inversé » devienne vérifiable. */
+const OS = [
+    { couleur: NEUTRE, paires: [
+        ['spineBase','spineMid'], ['spineMid','spineShoulder'],
+        ['spineShoulder','neck'], ['neck','head'],
+        ['spineBase','hipLeft'], ['spineBase','hipRight'],
+        ['spineShoulder','shoulderLeft'], ['spineShoulder','shoulderRight']
+    ] },
+    { couleur: COLOR_LEFT, paires: [
+        ['shoulderLeft','elbowLeft'], ['elbowLeft','wristLeft'],
+        ['wristLeft','handLeft'], ['handLeft','handTipLeft'], ['wristLeft','thumbLeft'],
+        ['hipLeft','kneeLeft'], ['kneeLeft','ankleLeft'], ['ankleLeft','footLeft']
+    ] },
+    { couleur: COLOR_RIGHT, paires: [
+        ['shoulderRight','elbowRight'], ['elbowRight','wristRight'],
+        ['wristRight','handRight'], ['handRight','handTipRight'], ['wristRight','thumbRight'],
+        ['hipRight','kneeRight'], ['kneeRight','ankleRight'], ['ankleRight','footRight']
+    ] }
+];
+
+const JOINTS_CLES = ['head', 'shoulderLeft', 'shoulderRight', 'handLeft', 'handRight',
+                     'hipLeft', 'hipRight', 'ankleLeft', 'ankleRight'];
+
+// ---------- connexions ----------
+
+function connecter(chemin, surMessage, nom) {
+    const socket = new WebSocket(`ws://localhost:${PORT}${chemin}`);
+    socket.binaryType = 'blob';
+
+    socket.onmessage = (event) => {
+        compteurs[nom]++;
+        surMessage(event.data);
+    };
+    socket.onclose = () => {
+        // Le pont peut être relancé : on retente sans fin, sans marteler.
+        setTimeout(() => connecter(chemin, surMessage, nom), 2000);
+    };
+    socket.onerror = () => { /* onclose suit toujours */ };
+    return socket;
+}
+
+connecter('/', (texte) => {
+    try {
+        const data = JSON.parse(texte);
+        corps = data.bodies || [];
+        dernierCorpsRecu = performance.now();
+    } catch (error) {
+        etat.dataset.ok = 'non';
+        etat.textContent = `JSON invalide : ${error.message}`;
+    }
+}, 'corps');
+
+connecter('/color', (blob) => {
+    octetsCouleur = blob.size;
+    // createImageBitmap décode hors du thread principal : à douze images
+    // par seconde, un décodage bloquant se verrait.
+    createImageBitmap(blob).then((bitmap) => {
+        imageCouleur?.close?.();
+        imageCouleur = bitmap;
+    }).catch(() => {});
+}, 'couleur');
+
+connecter('/depth', (blob) => {
+    octetsProfondeur = blob.size;
+    createImageBitmap(blob).then((bitmap) => {
+        ctxP.save();
+        if (miroir) { ctxP.translate(profondeur.width, 0); ctxP.scale(-1, 1); }
+        ctxP.drawImage(bitmap, 0, 0, profondeur.width, profondeur.height);
+        ctxP.restore();
+        bitmap.close();
+    }).catch(() => {});
+}, 'profondeur');
+
+// ---------- rendu ----------
+
+/** Position d'une articulation sur le canevas, miroir compris. */
+function placer(joint, canvas) {
+    if (!joint || joint.nx === undefined) return null;
+    const x = miroir ? 1 - joint.nx : joint.nx;
+    return { x: x * canvas.width, y: joint.ny * canvas.height };
+}
+
+function dessiner() {
+    ctxC.clearRect(0, 0, couleur.width, couleur.height);
+
+    if (imageCouleur) {
+        ctxC.save();
+        if (miroir) { ctxC.translate(couleur.width, 0); ctxC.scale(-1, 1); }
+        ctxC.drawImage(imageCouleur, 0, 0, couleur.width, couleur.height);
+        ctxC.restore();
+    } else {
+        ctxC.fillStyle = 'rgba(226, 232, 240, 0.25)';
+        ctxC.font = '13px ui-monospace, monospace';
+        ctxC.textAlign = 'center';
+        ctxC.fillText('flux couleur en attente…', couleur.width / 2, couleur.height / 2);
+    }
+
+    for (const body of corps) {
+        const j = body.joints || {};
+
+        ctxC.lineWidth = 3;
+        ctxC.lineCap = 'round';
+        for (const groupe of OS) {
+            ctxC.strokeStyle = groupe.couleur;
+            ctxC.beginPath();
+            for (const [a, b] of groupe.paires) {
+                const pa = placer(j[a], couleur);
+                const pb = placer(j[b], couleur);
+                if (!pa || !pb) continue;
+                ctxC.moveTo(pa.x, pa.y);
+                ctxC.lineTo(pb.x, pb.y);
+            }
+            ctxC.stroke();
+        }
+
+        // Les lettres aux poignets : le test décisif
+        ctxC.font = '700 14px system-ui, sans-serif';
+        ctxC.textAlign = 'center';
+        ctxC.textBaseline = 'middle';
+
+        for (const [nom, lettre, teinte, etatMain] of [
+            ['wristLeft', 'G', COLOR_LEFT, body.handLeft],
+            ['wristRight', 'D', COLOR_RIGHT, body.handRight]
+        ]) {
+            const p = placer(j[nom], couleur);
+            if (!p) continue;
+
+            ctxC.fillStyle = 'rgba(8, 12, 18, 0.8)';
+            ctxC.beginPath();
+            ctxC.arc(p.x, p.y, 12, 0, Math.PI * 2);
+            ctxC.fill();
+
+            // Une main fermée s'entoure d'un cercle : le pincement se
+            // vérifie sans lire le tableau.
+            if (etatMain === 'closed') {
+                ctxC.strokeStyle = teinte;
+                ctxC.lineWidth = 2;
+                ctxC.beginPath();
+                ctxC.arc(p.x, p.y, 18, 0, Math.PI * 2);
+                ctxC.stroke();
+            }
+
+            ctxC.fillStyle = teinte;
+            ctxC.fillText(lettre, p.x, p.y);
+        }
+    }
+
+    requestAnimationFrame(dessiner);
+}
+requestAnimationFrame(dessiner);
+
+// ---------- tableaux ----------
+
+function remplir(table, lignes) {
+    table.innerHTML = '';
+    for (const [label, valeur, niveau] of lignes) {
+        const tr = document.createElement('tr');
+        if (niveau) tr.dataset.level = niveau;
+
+        const td1 = document.createElement('td');
+        td1.textContent = label;
+        const td2 = document.createElement('td');
+        td2.textContent = valeur;
+
+        tr.append(td1, td2);
+        table.appendChild(tr);
+    }
+}
+
+function rafraichir() {
+    const vivant = performance.now() - dernierCorpsRecu < 2000;
+    etat.dataset.ok = vivant ? 'oui' : 'non';
+    etat.textContent = vivant
+        ? `pont actif · ${debits.corps} squelettes/s`
+        : 'pont muet — vérifiez qu\'il tourne';
+
+    remplir(document.getElementById('t-flux'), [
+        ['Squelettes', `${debits.corps}/s · ${compteurs.corps} reçus`,
+         debits.corps < 20 ? 'warn' : ''],
+        ['Couleur', debits.couleur
+            ? `${debits.couleur}/s · ${(octetsCouleur / 1024).toFixed(0)} ko/image`
+            : 'aucun flux', debits.couleur ? '' : 'bad'],
+        ['Profondeur', debits.profondeur
+            ? `${debits.profondeur}/s · ${(octetsProfondeur / 1024).toFixed(0)} ko/image`
+            : 'aucun flux', debits.profondeur ? '' : 'bad'],
+        ['Miroir affichage', miroir ? 'activé' : 'désactivé']
+    ]);
+
+    const body = corps[0];
+
+    remplir(document.getElementById('t-corps'), [
+        ['Corps suivis', String(corps.length), corps.length ? '' : 'warn'],
+        ['Identifiant', body?.id || '—'],
+        ['Articulations', body ? `${Object.keys(body.joints || {}).length} / 25` : '—'],
+        ['Déduites', body
+            ? String(Object.values(body.joints || {}).filter((p) => p.inferred).length)
+            : '—'],
+        ['Distance', body?.joints?.spineBase
+            ? `${body.joints.spineBase.z.toFixed(2)} m`
+            : '—']
+    ]);
+
+    remplir(document.getElementById('t-mains'), [
+        ['Main gauche', body?.handLeft || '—',
+         body?.handLeft === 'unknown' ? 'warn' : ''],
+        ['Main droite', body?.handRight || '—',
+         body?.handRight === 'unknown' ? 'warn' : ''],
+        ['Visage', 'non fourni par la trame corps', 'warn']
+    ]);
+
+    const j = body?.joints || {};
+    remplir(document.getElementById('t-joints'), JOINTS_CLES.map((nom) => {
+        const p = j[nom];
+        if (!p) return [nom, 'hors champ', 'warn'];
+        return [nom, `nx ${p.nx.toFixed(3)}  ny ${p.ny.toFixed(3)}  z ${p.z.toFixed(2)}`
+            + (p.inferred ? '  (déduite)' : '')];
+    }));
+}
+
+// Débits mesurés sur une seconde glissante, pas déduits
+setInterval(() => {
+    for (const clef of Object.keys(compteurs)) {
+        debits[clef] = compteurs[clef] - (debits[`_${clef}`] || 0);
+        debits[`_${clef}`] = compteurs[clef];
+    }
+    rafraichir();
+}, 1000);
+
+// ---------- commandes ----------
+
+document.getElementById('btn-miroir').addEventListener('click', (event) => {
+    miroir = !miroir;
+    event.target.classList.toggle('is-on', miroir);
+});
+document.getElementById('btn-miroir').classList.toggle('is-on', miroir);
+
+document.getElementById('btn-copier').addEventListener('click', async (event) => {
+    const lignes = ['KINECT — relevé de la zone de test', new Date().toLocaleString('fr-FR'), ''];
+
+    for (const [titre, id] of [['FLUX', 't-flux'], ['CORPS', 't-corps'],
+                               ['MAINS', 't-mains'], ['ARTICULATIONS', 't-joints']]) {
+        lignes.push(`[${titre}]`);
+        for (const tr of document.getElementById(id).querySelectorAll('tr')) {
+            const [a, b] = tr.querySelectorAll('td');
+            lignes.push(`  ${a.textContent} : ${b.textContent}`);
+        }
+        lignes.push('');
+    }
+
+    const texte = lignes.join('\n');
+    const bouton = event.target;
+    const avant = bouton.textContent;
+    try {
+        await navigator.clipboard.writeText(texte);
+        bouton.textContent = 'Copié';
+    } catch (error) {
+        console.log(texte);
+        bouton.textContent = 'Voir console';
+    }
+    setTimeout(() => { bouton.textContent = avant; }, 1600);
+});
+</script>
+
+</body>
+</html>

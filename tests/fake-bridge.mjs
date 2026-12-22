@@ -16,6 +16,7 @@
  */
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 
 const PORT = Number(process.argv[2]) || 8181;
 /** Constante du protocole, RFC 6455 §1.3. Vérifiée contre son vecteur de test. */
@@ -54,7 +55,14 @@ function skeleton(time) {
     };
 
     const out = {};
-    for (const [name, [nx, ny]] of Object.entries(joints)) {
+    for (const [name, [rawNx, ny]] of Object.entries(joints)) {
+        // Le vrai capteur rend un repère déjà inversé par rapport à celui de
+        // MediaPipe — constaté sur la borne, où la borne doit le retourner.
+        // Le squelette ci-dessus est écrit dans le repère intuitif (côté
+        // droit de la personne à gauche de l'image, comme une photo), donc
+        // on l'inverse ici pour imiter le capteur plutôt que l'intuition.
+        const nx = 1 - rawNx;
+
         out[name] = {
             // Le repère métrique de la Kinect : approximé, personne ne le
             // lit côté web, mais le format doit être complet.
@@ -82,6 +90,105 @@ function frame(time) {
     });
 }
 
+/* ----- IMAGES DE SYNTHÈSE -----
+   Le vrai pont envoie du JPEG encodé par System.Drawing. Ici on produit du
+   PNG, que le navigateur décode tout aussi bien : zlib est livré avec Node,
+   un encodeur JPEG ne l'est pas, et le but est de valider le transport et
+   l'affichage, pas la compression. */
+
+const CRC_TABLE = (() => {
+    const table = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c;
+    }
+    return table;
+})();
+
+function crc32(buffer) {
+    let c = 0xffffffff;
+    for (const byte of buffer) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type, data) {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+}
+
+/** @param {Buffer} rgb - width*height*3 octets */
+function encodePng(rgb, width, height) {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8;    // 8 bits par canal
+    ihdr[9] = 2;    // couleur vraie, sans alpha
+
+    // Chaque ligne est précédée de son octet de filtre, ici « aucun ».
+    const raw = Buffer.alloc(height * (1 + width * 3));
+    for (let y = 0; y < height; y++) {
+        raw[y * (1 + width * 3)] = 0;
+        rgb.copy(raw, y * (1 + width * 3) + 1, y * width * 3, (y + 1) * width * 3);
+    }
+
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', deflateSync(raw, { level: 3 })),
+        chunk('IEND', Buffer.alloc(0))
+    ]);
+}
+
+/** Mire animée : dégradé, repère de gauche, et une tache qui suit la main. */
+function colorImage(time, width = 320, height = 180) {
+    const rgb = Buffer.alloc(width * height * 3);
+    const angle = time * 1.2;
+    // Même inversion que le squelette : l'image doit s'accorder avec lui.
+    const handX = (1 - (0.33 + Math.cos(angle) * 0.11)) * width;
+    const handY = (0.42 + Math.sin(angle) * 0.14) * height;
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 3;
+            rgb[i] = 20 + (x / width) * 60;
+            rgb[i + 1] = 26 + (y / height) * 40;
+            rgb[i + 2] = 40;
+
+            // Bande claire sur le bord gauche de l'image : si elle apparaît
+            // à droite à l'écran, le miroir est actif.
+            if (x < width * 0.04) { rgb[i] = 210; rgb[i + 1] = 180; rgb[i + 2] = 90; }
+
+            if (Math.hypot(x - handX, y - handY) < 9) {
+                rgb[i] = 240; rgb[i + 1] = 240; rgb[i + 2] = 240;
+            }
+        }
+    }
+    return encodePng(rgb, width, height);
+}
+
+/** Profondeur simulée : un cône clair au centre, noir sur les bords. */
+function depthImage(time, width = 256, height = 212) {
+    const rgb = Buffer.alloc(width * height * 3);
+    const cx = width / 2;
+    const cy = height / 2;
+    const pulse = 0.8 + Math.sin(time) * 0.15;
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const d = Math.hypot(x - cx, y - cy) / (width * 0.45 * pulse);
+            const value = d > 1 ? 0 : Math.round((1 - d) * 255);
+            const i = (y * width + x) * 3;
+            rgb[i] = value; rgb[i + 1] = value; rgb[i + 2] = value;
+        }
+    }
+    return encodePng(rgb, width, height);
+}
+
 /** Trame texte sortante : ni masque ni fragmentation, le serveur n'en a pas besoin. */
 function encode(text) {
     const payload = Buffer.from(text, 'utf8');
@@ -100,6 +207,25 @@ function encode(text) {
         header[0] = 0x81;
         header[1] = 127;
         header.writeBigUInt64BE(BigInt(length), 2);
+    }
+    return Buffer.concat([header, payload]);
+}
+
+/** Trame binaire sortante, pour les images. */
+function encodeBinary(payload) {
+    let header;
+    if (payload.length < 126) {
+        header = Buffer.from([0x82, payload.length]);
+    } else if (payload.length < 65536) {
+        header = Buffer.alloc(4);
+        header[0] = 0x82;
+        header[1] = 126;
+        header.writeUInt16BE(payload.length, 2);
+    } else {
+        header = Buffer.alloc(10);
+        header[0] = 0x82;
+        header[1] = 127;
+        header.writeBigUInt64BE(BigInt(payload.length), 2);
     }
     return Buffer.concat([header, payload]);
 }
@@ -129,14 +255,25 @@ server.on('upgrade', (req, socket) => {
     clients++;
     console.log(`→ client connecté (${clients})`);
 
+    const path = (req.url || '/').split('?')[0].replace(/\/$/, '') || '/';
     const started = Date.now();
+
+    // Mêmes cadences que le vrai pont : 30 Hz pour le squelette, bien moins
+    // pour les images, dont l'encodage coûte cher sur la borne.
+    const plan = {
+        '/color': { interval: 85, make: (t) => encodeBinary(colorImage(t)) },
+        '/depth': { interval: 100, make: (t) => encodeBinary(depthImage(t)) }
+    }[path] || { interval: 33, make: (t) => encode(frame(t)) };
+
+    console.log(`   flux ${path} à ${Math.round(1000 / plan.interval)} Hz`);
+
     const timer = setInterval(() => {
         if (socket.destroyed) {
             clearInterval(timer);
             return;
         }
-        socket.write(encode(frame((Date.now() - started) / 1000)));
-    }, 33);   // 30 Hz, comme le vrai capteur
+        socket.write(plan.make((Date.now() - started) / 1000));
+    }, plan.interval);
 
     // « close » et « error » arrivent tous deux : sans ce verrou, le
     // compteur de clients descendait dans les négatifs.

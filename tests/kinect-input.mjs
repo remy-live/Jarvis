@@ -137,18 +137,21 @@ try {
     console.log(`✓ pointeur mobile (amplitude ${amplitude.toFixed(0)} px)`);
 
     // --- La bascule miroir inverse bien le pointeur ---
-    const avant = await page.evaluate(() => window.jarvis.inputs.players[0].x);
+    const avant = await page.evaluate(() => ({
+        x: window.jarvis.inputs.players[0].x,
+        mirror: window.jarvis.inputs.kinect.mirror
+    }));
     await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
     await page.waitForTimeout(700);
     const apres = await page.evaluate(() => ({
         x: window.jarvis.inputs.players[0].x,
         mirror: window.jarvis.inputs.kinect.mirror
     }));
-    if (!apres.mirror) throw new Error('la bascule miroir n\'a pas pris');
-    if ((avant < joueur.virtW / 2) === (apres.x < joueur.virtW / 2)) {
-        throw new Error(`miroir sans effet : ${avant.toFixed(0)} puis ${apres.x.toFixed(0)}`);
+    if (apres.mirror === avant.mirror) throw new Error('la bascule miroir n\'a pas pris');
+    if ((avant.x < joueur.virtW / 2) === (apres.x < joueur.virtW / 2)) {
+        throw new Error(`miroir sans effet : ${avant.x.toFixed(0)} puis ${apres.x.toFixed(0)}`);
     }
-    console.log(`\u2713 miroir K : pointeur passé de ${avant.toFixed(0)} à ${apres.x.toFixed(0)}`);
+    console.log(`\u2713 miroir K : pointeur passé de ${avant.x.toFixed(0)} à ${apres.x.toFixed(0)}`);
 
     await page.evaluate(() => window.jarvis.inputs.toggleKinectMirror());
     await page.waitForTimeout(400);

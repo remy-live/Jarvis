@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
@@ -41,6 +42,21 @@ namespace KinectBridge
         private static KinectSensor _sensor;
         private static CoordinateMapper _mapper;
         private static Body[] _bodies;
+
+        // Flux d'images, encodés seulement si un client les demande : sur la
+        // machine qu'on cherche à soulager, encoder dans le vide serait
+        // absurde. Ils s'allument au premier abonné et s'éteignent avec le
+        // dernier.
+        private static ImageStream _color;
+        private static ImageStream _depth;
+        private static byte[] _colorPixels;
+        private static ushort[] _depthData;
+        private static int _colorWidth, _colorHeight, _depthWidth, _depthHeight;
+        private static int _colorSubscribers, _depthSubscribers;
+
+        /// <summary>Plage de profondeur retenue, en millimètres.</summary>
+        private const ushort DepthNear = 500;
+        private const ushort DepthFar = 4500;
 
         /// <summary>
         /// Dernier instantané publié. Les clients y puisent au lieu de
@@ -90,8 +106,11 @@ namespace KinectBridge
                 return 2;
             }
 
-            Console.WriteLine("Capteur ouvert. En écoute sur ws://localhost:" + port + "/");
-            Console.WriteLine("Page de test : http://localhost:8123/bridge/test.html");
+            Console.WriteLine("Capteur ouvert. En écoute sur :");
+            Console.WriteLine("  ws://localhost:" + port + "/        squelettes (JSON)");
+            Console.WriteLine("  ws://localhost:" + port + "/color   image couleur (JPEG)");
+            Console.WriteLine("  ws://localhost:" + port + "/depth   profondeur (JPEG)");
+            Console.WriteLine("Zone de test : http://localhost:8123/bridge/studio.html");
             Console.WriteLine("Ctrl+C pour arrêter.");
             Console.WriteLine();
 
@@ -127,6 +146,10 @@ namespace KinectBridge
             if (reader == null) return false;
 
             reader.FrameArrived += OnFrameArrived;
+
+            OpenColor();
+            OpenDepth();
+
             _sensor.Open();
 
             // `IsAvailable` est encore faux juste après Open() : le capteur
@@ -135,6 +158,67 @@ namespace KinectBridge
             for (int i = 0; i < 40 && !_sensor.IsAvailable; i++) Thread.Sleep(100);
 
             return _sensor.IsAvailable;
+        }
+
+        private static void OpenColor()
+        {
+            FrameDescription description =
+                _sensor.ColorFrameSource.CreateFrameDescription(ColorImageFormat.Bgra);
+
+            _colorWidth = description.Width;
+            _colorHeight = description.Height;
+            _colorPixels = new byte[_colorWidth * _colorHeight * 4];
+
+            // Réduit au seizième de la surface : largement de quoi voir ce que
+            // regarde le capteur, pour une fraction du coût d'encodage.
+            _color = new ImageStream(480, 270, 55L, 12);
+
+            ColorFrameReader reader = _sensor.ColorFrameSource.OpenReader();
+            reader.FrameArrived += (sender, e) =>
+            {
+                if (_colorSubscribers == 0 || !_color.Due()) return;
+
+                using (ColorFrame frame = e.FrameReference.AcquireFrame())
+                {
+                    if (frame == null) return;
+                    frame.CopyConvertedFrameDataToArray(_colorPixels, ColorImageFormat.Bgra);
+                }
+
+                using (Bitmap bitmap = FrameImages.FromColor(_colorPixels, _colorWidth, _colorHeight))
+                {
+                    _color.Publish(bitmap);
+                }
+            };
+        }
+
+        private static void OpenDepth()
+        {
+            FrameDescription description = _sensor.DepthFrameSource.FrameDescription;
+            _depthWidth = description.Width;
+            _depthHeight = description.Height;
+            _depthData = new ushort[_depthWidth * _depthHeight];
+
+            // La profondeur est déjà petite (512×424) : on la garde telle
+            // quelle, c'est le contraste qui importe, pas la définition.
+            _depth = new ImageStream(_depthWidth, _depthHeight, 60L, 10);
+
+            DepthFrameReader reader = _sensor.DepthFrameSource.OpenReader();
+            reader.FrameArrived += (sender, e) =>
+            {
+                if (_depthSubscribers == 0 || !_depth.Due()) return;
+
+                using (DepthFrame frame = e.FrameReference.AcquireFrame())
+                {
+                    if (frame == null) return;
+                    frame.CopyFrameDataToArray(_depthData);
+                }
+
+                using (Bitmap bitmap = FrameImages.FromDepth(
+                    _depthData, _depthWidth, _depthHeight, DepthNear, DepthFar))
+                {
+                    _depth.Publish(bitmap);
+                }
+            };
         }
 
         private static void OnFrameArrived(object sender, BodyFrameArrivedEventArgs e)
@@ -301,7 +385,12 @@ namespace KinectBridge
 
                 // Volontairement sans await : chaque client vit sa propre vie,
                 // et une déconnexion ne doit pas bloquer les suivantes.
-                Task ignored = ServeClient(context);
+                string path = context.Request.Url.AbsolutePath.TrimEnd('/').ToLowerInvariant();
+                Task ignored;
+
+                if (path == "/color") ignored = ServeImages(context, _color, "couleur", v => Interlocked.Add(ref _colorSubscribers, v));
+                else if (path == "/depth") ignored = ServeImages(context, _depth, "profondeur", v => Interlocked.Add(ref _depthSubscribers, v));
+                else ignored = ServeClient(context);
             }
         }
 
@@ -348,6 +437,52 @@ namespace KinectBridge
             }
         }
 
+        /// <summary>
+        /// Diffuse un flux d'images en trames binaires.
+        ///
+        /// Le compteur d'abonnés commande l'encodage à la source : sans
+        /// personne au bout, la Kinect continue de livrer ses images mais
+        /// plus rien n'est converti.
+        /// </summary>
+        private static async Task ServeImages(
+            HttpListenerContext context, ImageStream stream, string label, Action<int> countSubscriber)
+        {
+            WebSocket socket = null;
+            countSubscriber(1);
+
+            try
+            {
+                HttpListenerWebSocketContext wsContext =
+                    await context.AcceptWebSocketAsync(null).ConfigureAwait(false);
+                socket = wsContext.WebSocket;
+
+                Console.WriteLine("→ flux " + label + " demandé");
+
+                long seen = -1;
+                while (socket.State == WebSocketState.Open)
+                {
+                    byte[] jpeg = stream.Take(ref seen);
+                    if (jpeg != null)
+                    {
+                        await socket.SendAsync(
+                            new ArraySegment<byte>(jpeg),
+                            WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    await Task.Delay(15).ConfigureAwait(false);
+                }
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine("→ flux " + label + " perdu : " + error.Message);
+            }
+            finally
+            {
+                countSubscriber(-1);
+                if (socket != null) socket.Dispose();
+                Console.WriteLine("→ flux " + label + " arrêté");
+            }
+        }
+
         // ==========================================================
         //  ÉTAT
         // ==========================================================
@@ -362,6 +497,8 @@ namespace KinectBridge
             {
                 long lastFrames = 0;
                 long lastPublished = 0;
+                long lastColor = 0;
+                long lastDepth = 0;
 
                 while (true)
                 {
@@ -371,13 +508,19 @@ namespace KinectBridge
                     long published = Interlocked.Read(ref _publishedCount);
                     int tracked = CountTracked();
 
+                    long color = _color != null ? _color.Encoded : 0;
+                    long depth = _depth != null ? _depth.Encoded : 0;
+
                     Console.WriteLine(string.Format(
                         CultureInfo.InvariantCulture,
-                        "{0} images/s · {1} envois/s · {2} corps suivi(s)",
-                        frames - lastFrames, published - lastPublished, tracked));
+                        "{0} images/s · {1} envois/s · {2} corps · couleur {3}/s · profondeur {4}/s",
+                        frames - lastFrames, published - lastPublished, tracked,
+                        color - lastColor, depth - lastDepth));
 
                     lastFrames = frames;
                     lastPublished = published;
+                    lastColor = color;
+                    lastDepth = depth;
                 }
             });
 

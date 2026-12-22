@@ -100,13 +100,14 @@ export const CONFIG = {
 
         port: 8181,
 
-        // Inverse horizontalement le squelette reçu. La Kinect projette ses
-        // articulations dans son image couleur, non miroitée comme une
-        // photo — donc dans le même repère que MediaPipe, et la bascule
-        // devrait rester à false. Elle existe parce que cette équivalence
-        // se vérifie à l'œil sur la borne, pas par le raisonnement : la
-        // touche K la retourne en direct.
-        mirror: false,
+        // Inverse horizontalement le squelette reçu.
+        //
+        // Vérifié sur la borne : il le faut. Je pensais le contraire — la
+        // Kinect projette ses articulations dans son image couleur, que je
+        // croyais non miroitée comme une photo, donc déjà dans le repère de
+        // MediaPipe. L'essai dit l'inverse, et l'essai a raison.
+        // La touche K retourne ce réglage en direct.
+        mirror: true,
 
         // Temps laissé au pont pour se manifester au démarrage. Au-delà,
         // on considère qu'il n'y en a pas et on passe à la webcam : mieux

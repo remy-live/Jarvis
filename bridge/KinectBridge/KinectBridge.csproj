@@ -29,6 +29,12 @@
     <KinectAssemblies Condition="'$(KinectAssemblies)' == ''">C:\Program Files\Microsoft SDKs\Kinect\v2.0_1409\Assemblies\</KinectAssemblies>
   </PropertyGroup>
 
+  <!-- System.Drawing encode les JPEG des flux couleur et profondeur. Il est
+       livré avec .NET Framework : rien à installer. -->
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
   <ItemGroup>
     <Reference Include="Microsoft.Kinect">
       <HintPath>$(KinectAssemblies)Microsoft.Kinect.dll</HintPath>
