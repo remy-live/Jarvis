@@ -97,6 +97,8 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
     <button id="relancer">relancer la source</button>
     <button id="miroir" aria-pressed="true">miroir</button>
     <button id="etalonner">réétalonner le délégué</button>
+    <button id="forcer-cpu">forcer CPU</button>
+    <button id="forcer-gpu">forcer GPU</button>
     <button id="copier">copier le rapport</button>
     <span id="resume"></span>
 </header>
@@ -169,7 +171,16 @@ const ctx = vue.getContext('2d');
 const ctxP = $('profondeur').getContext('2d');
 
 const couches = { pose: true, hand: true, face: true, numeros: false, fond: true };
+// LE MIROIR N'A PAS LE MÊME DÉFAUT SELON LA SOURCE.
+//
+// Un flux webcam est déjà retourné pour qui se regarde dedans : le miroir
+// le remet à l'endroit. L'image couleur de la Kinect, elle, est une vue de
+// caméra ordinaire, et le capteur place ses articulations dans cette même
+// image. Les retourner toutes les deux ne sert qu'à faire joli, et sur la
+// borne cela ne tombait pas juste : « l'image et le squelette sont bons
+// quand je désactive le miroir ». On suit l'observation.
 let miroir = true;
+let miroirRegle = false;      // vrai dès que l'utilisateur a touché au bouton
 
 const lignes = [];
 function journal(texte, classe = '') {
@@ -536,6 +547,15 @@ function boucle(timestamp) {
     //
     // La page s'y adapte ; les jeux, eux, reçoivent ce mélange tel quel.
     const kinect = inputs.mode === 'kinect';
+
+    if (!miroirRegle) {
+        const voulu = !kinect;
+        if (voulu !== miroir) {
+            miroir = voulu;
+            $('miroir').setAttribute('aria-pressed', String(miroir));
+        }
+    }
+
     visibiliteFiable = inputs.mode !== 'vision';
     const miroirKinect = CONFIG.kinect?.mirror !== false;
     poseMiroitee = Boolean(joueur?.poseLandmarks) && (kinect ? !miroirKinect : true);
@@ -893,6 +913,7 @@ for (const bouton of document.querySelectorAll('[data-couche]')) {
     };
 }
 $('miroir').onclick = () => {
+    miroirRegle = true;
     miroir = !miroir;
     $('miroir').setAttribute('aria-pressed', String(miroir));
 };
@@ -909,6 +930,24 @@ async function relancer() {
     inputs.isReady = false;
     inputs._booted = false;
     await demarrerSource();
+}
+
+// FORCER LE DÉLÉGUÉ À LA MAIN.
+//
+// L'étalonnage ne chronomètre que les mains, pour ne pas recharger trois
+// modèles. Or sur cette borne le banc d'essai avait donné le visage
+// DEUX À SIX FOIS plus rapide en CPU qu'en GPU : un verdict pris sur les
+// mains peut donc se tromper pour les deux autres. Ces deux boutons
+// permettent de comparer en situation, avec les modèles réellement
+// demandés, au lieu de s'en remettre à une mesure partielle.
+for (const [bouton, delegate] of [['forcer-cpu', 'CPU'], ['forcer-gpu', 'GPU']]) {
+    $(bouton).onclick = async () => {
+        journal(`bascule vers ${delegate}…`);
+        inputs.resetMeasures?.();
+        await inputs.setDelegate(delegate);
+        inputs.resetMeasures?.();
+        journal(`délégué : ${delegate} — laissez tourner dix secondes puis lisez les coûts`);
+    };
 }
 
 $('etalonner').onclick = async () => {

@@ -116,5 +116,100 @@ if (relatif > 0.3) {
 console.log(`✓ masque collé à la tête (${releve.maintenues} trames maintenues, `
     + `écart nez-tête stable à ${(relatif * 100).toFixed(0)} %)`);
 
+
+/* ------------------------------------------------------------------
+   COHÉRENCE DES FAMILLES DANS LES DEUX ÉTATS DU MIROIR
+
+   « Les petits points verts sautent alors que le point bleu du visage
+   est au bon endroit », et « l'image et le squelette sont bons quand je
+   désactive le miroir ».
+
+   Les trois familles n'arrivent pas dans le même repère : la page les y
+   ramène avec un drapeau par famille. Si un seul drapeau est faux, cette
+   famille part en miroir des autres — elle se balance à l'inverse de la
+   tête, ce qu'on lit comme un saut.
+
+   L'épreuve : le nuage du visage doit se superposer au point de tête du
+   squelette, et le poignet de la main à celui du squelette. Dans LES DEUX
+   états du miroir, car le bouton ne doit déplacer que l'affichage.
+   ------------------------------------------------------------------ */
+async function ecarts() {
+    return page.evaluate(() => {
+        const l = window.labo;
+        const j = l.inputs.players?.[0];
+        const r = l.reperes();
+        const tete = j?.poseLandmarks?.[0];
+        // Le PLUS PROCHE des deux poignets du squelette. Choisir « le
+        // gauche » exigerait de savoir laquelle des deux mains est suivie
+        // ET comment la Kinect nomme les côtés une fois miroitée — deux
+        // conventions à se tromper. Si les familles sont en miroir l'une
+        // de l'autre, même le plus proche reste loin.
+        const poignets = [j?.poseLandmarks?.[15], j?.poseLandmarks?.[16]]
+            .filter((p) => p && p.visibility > 0);
+        const visage = j?.face?.raw;
+        const main = j?.hand?.raw?.[0];
+        if (!tete || !visage?.length || !main) return null;
+
+        // Centre du nuage de visage, dans l'espace où il est dessiné.
+        let sx = 0; let sy = 0; let n = 0;
+        for (const p of visage) {
+            const q = l.placer(p, r.mains);
+            if (q) { sx += q.x; sy += q.y; n++; }
+        }
+        if (!n) return null;
+
+        const pTete = l.placer(tete, r.pose);
+        const pMain = l.placer(main, r.mains);
+        if (!pTete || !pMain) return null;
+
+        let ecartPoignet = null;
+        for (const w of poignets) {
+            const q = l.placer(w, r.pose);
+            if (!q) continue;
+            const d = Math.hypot(pMain.x - q.x, pMain.y - q.y);
+            if (ecartPoignet === null || d < ecartPoignet) ecartPoignet = d;
+        }
+
+        return {
+            visage: Math.hypot(sx / n - pTete.x, sy / n - pTete.y),
+            poignet: ecartPoignet,
+            largeur: document.getElementById('vue').width
+        };
+    });
+}
+
+for (const miroirVoulu of [true, false]) {
+    const etat = await page.evaluate(() =>
+        document.getElementById('miroir').getAttribute('aria-pressed') === 'true');
+    if (etat !== miroirVoulu) await page.click('#miroir');
+    await page.waitForTimeout(600);
+
+    let pireVisage = 0; let pirePoignet = 0; let vus = 0;
+    for (let i = 0; i < 25; i++) {
+        const e = await ecarts();
+        if (e) {
+            vus++;
+            pireVisage = Math.max(pireVisage, e.visage);
+            if (e.poignet !== null) pirePoignet = Math.max(pirePoignet, e.poignet);
+        }
+        await page.waitForTimeout(80);
+    }
+    if (!vus) throw new Error(`miroir ${miroirVoulu} : aucune mesure`);
+
+    const largeur = (await ecarts())?.largeur || 640;
+    const limite = largeur * 0.22;   // le nuage de visage entoure la tête
+    const nom = miroirVoulu ? 'miroir actif' : 'miroir coupé';
+    if (pireVisage > limite) {
+        throw new Error(`${nom} : le visage est à ${pireVisage.toFixed(0)} px du point `
+            + `de tête (limite ${limite.toFixed(0)}) — il est dessiné en miroir des autres`);
+    }
+    if (pirePoignet > largeur * 0.12) {
+        throw new Error(`${nom} : le poignet de la main est à ${pirePoignet.toFixed(0)} px `
+            + 'de celui du squelette');
+    }
+    console.log(`✓ ${nom} : visage à ${pireVisage.toFixed(0)} px de la tête, `
+        + `poignet à ${pirePoignet.toFixed(0)} px`);
+}
+
 console.log('\n✅ TOUT PASSE');
 await navigateur.close();
