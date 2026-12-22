@@ -12,6 +12,23 @@ import { THEME } from '../core/Theme.js';
  * Trois façons d'entrer dans un jeu : le pointer à la main (ou à la souris),
  * naviguer aux flèches et valider à Entrée, ou laisser le hasard choisir.
  */
+/**
+ * Jeux par page.
+ *
+ * Douze tiennent en quatre colonnes sur trois rangs sans rien comprimer.
+ * Au-delà, la grille défilait — inutilisable à la main levée, où viser une
+ * barre de défilement demande une précision qu'on n'a pas à deux mètres.
+ * Mieux vaut deux pages franches qu'un écran tassé.
+ */
+const PER_PAGE = 12;
+
+/**
+ * Délai pendant lequel un survol est ignoré après un redessin, en
+ * millisecondes. Assez pour couvrir l'apparition des cartes, assez court
+ * pour qu'un vrai mouvement de souris ne soit jamais perdu.
+ */
+const HOVER_GRACE = 250;
+
 const FILTERS = [
     { id: 'all', label: 'Tous', match: () => true },
     { id: 'solo', label: 'Seul', match: (game) => game.solo !== false },
@@ -27,6 +44,8 @@ export class MenuHolo extends Game {
 
         this.filter = 'all';
         this.focusIndex = 0;
+        this.page = 0;
+        this._renderedAt = 0;
         this._onKeyDown = (event) => this._handleKey(event);
     }
 
@@ -74,6 +93,14 @@ export class MenuHolo extends Game {
 
             <div class="menu__grid" role="list"></div>
 
+            <nav class="menu__pager" aria-label="Pages de jeux">
+                <button class="pager__arrow interactive" type="button" data-step="-1"
+                        aria-label="Page précédente">‹</button>
+                <div class="pager__dots" role="tablist"></div>
+                <button class="pager__arrow interactive" type="button" data-step="1"
+                        aria-label="Page suivante">›</button>
+            </nav>
+
             <footer class="menu__foot">
                 <button class="menu__random interactive" type="button">Au hasard</button>
                 <p class="menu__hint"></p>
@@ -91,10 +118,14 @@ export class MenuHolo extends Game {
             filters.appendChild(chip);
         }
 
+        for (const arrow of root.querySelectorAll('.pager__arrow')) {
+            arrow.addEventListener('click', () => this._turnPage(Number(arrow.dataset.step)));
+        }
+
         root.querySelector('.menu__random').addEventListener('click', () => this._launchRandom());
         root.querySelector('.menu__hint').textContent = this.game.inputs.mode === 'vision'
-            ? 'Pointez une carte et gardez la main immobile · C photo · R vidéo · G pellicule · V vue caméra'
-            : 'Clic pour valider · flèches et Entrée · C photo · R vidéo · G pellicule · P joueur 2';
+            ? 'Pointez une carte et gardez la main immobile · ‹ › pour changer de page · C photo · R vidéo'
+            : 'Clic pour valider · flèches et Entrée · ← → aux bords pour changer de page · C photo · R vidéo';
 
         return root;
     }
@@ -103,6 +134,8 @@ export class MenuHolo extends Game {
         if (this.filter === id) return;
         this.filter = id;
         this.focusIndex = 0;
+        this.page = 0;
+        this._renderedAt = 0;
         this._renderGrid();
         this.game.playSound('hover');
     }
@@ -122,16 +155,27 @@ export class MenuHolo extends Game {
 
         grid.replaceChildren();
 
+        // La page suit le jeu mis en avant : les flèches peuvent ainsi
+        // traverser les pages sans que l'appelant ait à y penser.
+        const pages = Math.max(1, Math.ceil(games.length / PER_PAGE));
+        this.page = Math.min(Math.max(0, this.page), pages - 1);
+        if (games.length) this.page = Math.floor(this.focusIndex / PER_PAGE);
+
+        const debut = this.page * PER_PAGE;
+        const lot = games.slice(debut, debut + PER_PAGE);
+
         if (games.length === 0) {
             const empty = document.createElement('p');
             empty.className = 'menu__empty';
             empty.textContent = 'Aucun jeu dans cette catégorie.';
             grid.appendChild(empty);
         } else {
-            games.forEach((entry, index) => grid.appendChild(this._createCard(entry, index)));
+            lot.forEach((entry, index) => grid.appendChild(this._createCard(entry, debut + index)));
         }
 
         this.cards = Array.from(grid.querySelectorAll('.card'));
+        this._renderedAt = performance.now();
+        this._renderPager(pages);
         this._applyFocus();
 
         // Le curseur virtuel garde en cache la liste des cibles cliquables
@@ -163,6 +207,13 @@ export class MenuHolo extends Game {
 
         card.addEventListener('click', () => this._launch(entry, card));
         card.addEventListener('mouseenter', () => {
+            // Un changement de page fait apparaître une carte sous une souris
+            // immobile, ce qui déclenche « mouseenter » sans que personne
+            // n'ait bougé : la carte volait alors la mise en avant que le
+            // changement de page venait d'établir. L'intention explicite doit
+            // l'emporter sur un survol fortuit.
+            if (performance.now() - this._renderedAt < HOVER_GRACE) return;
+
             this.focusIndex = index;
             this._applyFocus();
         });
@@ -189,15 +240,73 @@ export class MenuHolo extends Game {
             case 'Tab':
                 this._setFilter(FILTERS[(FILTERS.findIndex((f) => f.id === this.filter) + 1) % FILTERS.length].id);
                 break;
+            case 'PageDown': this._turnPage(1); return event.preventDefault();
+            case 'PageUp': this._turnPage(-1); return event.preventDefault();
             case 'Enter':
-                this._launch(games[this.focusIndex], this.cards[this.focusIndex]);
+                this._launch(games[this.focusIndex], this._cardAt(this.focusIndex));
                 break;
             default: handled = false;
         }
 
         if (!handled) return;
         event.preventDefault();
-        this._applyFocus();
+
+        // Franchir un bord de page redessine la grille ; sinon on se contente
+        // de déplacer la mise en avant.
+        if (Math.floor(this.focusIndex / PER_PAGE) !== this.page) this._renderGrid();
+        else this._applyFocus();
+    }
+
+    /**
+     * Pastilles et flèches de page.
+     *
+     * Les flèches restent dans le document même à une seule page, mais
+     * désactivées : une barre qui apparaît et disparaît déplacerait la
+     * grille sous le doigt du joueur au moment où il vise.
+     */
+    _renderPager(pages) {
+        const pager = this.root.querySelector('.menu__pager');
+        const dots = pager.querySelector('.pager__dots');
+
+        pager.classList.toggle('is-single', pages <= 1);
+        dots.replaceChildren();
+
+        for (let i = 0; i < pages; i++) {
+            const dot = document.createElement('button');
+            dot.type = 'button';
+            dot.className = 'pager__dot interactive';
+            dot.setAttribute('role', 'tab');
+            dot.setAttribute('aria-selected', String(i === this.page));
+            dot.setAttribute('aria-label', `Page ${i + 1} sur ${pages}`);
+            dot.textContent = String(i + 1);
+            dot.classList.toggle('is-active', i === this.page);
+            dot.addEventListener('click', () => this._goToPage(i));
+            dots.appendChild(dot);
+        }
+
+        for (const arrow of pager.querySelectorAll('.pager__arrow')) {
+            const step = Number(arrow.dataset.step);
+            arrow.disabled = pages <= 1
+                || (step < 0 && this.page === 0)
+                || (step > 0 && this.page === pages - 1);
+        }
+    }
+
+    _turnPage(step) {
+        const games = this._visibleGames();
+        const pages = Math.max(1, Math.ceil(games.length / PER_PAGE));
+        this._goToPage(Math.min(pages - 1, Math.max(0, this.page + step)));
+    }
+
+    /** Change de page et met en avant la première carte qui s'y trouve. */
+    _goToPage(page) {
+        const games = this._visibleGames();
+        const cible = page * PER_PAGE;
+        if (cible === this.focusIndex && page === this.page) return;
+
+        this.focusIndex = Math.min(games.length - 1, Math.max(0, cible));
+        this._renderGrid();
+        this.game.playSound('hover');
     }
 
     /** Nombre de colonnes réellement affichées (la grille est fluide). */
@@ -208,17 +317,38 @@ export class MenuHolo extends Game {
         return Math.max(1, sameRow.length);
     }
 
+    /**
+     * Met en avant la carte visée.
+     *
+     * `focusIndex` porte sur la liste filtrée entière, les cartes sur la
+     * page seule : c'est ce décalage qui permet aux flèches de traverser les
+     * pages sans cas particulier.
+     */
     _applyFocus() {
         if (!this.cards?.length) return;
-        this.focusIndex = Math.max(0, Math.min(this.cards.length - 1, this.focusIndex));
-        this.cards.forEach((card, i) => card.classList.toggle('is-focused', i === this.focusIndex));
+
+        const local = this.focusIndex - this.page * PER_PAGE;
+        this.cards.forEach((card, i) => card.classList.toggle('is-focused', i === local));
+    }
+
+    /** Carte affichée pour un rang de la liste filtrée, ou null. */
+    _cardAt(index) {
+        return this.cards?.[index - this.page * PER_PAGE] || null;
     }
 
     _launchRandom() {
         const games = this._visibleGames();
         if (games.length === 0) return;
+
+        // Le tirage porte sur tous les jeux, pas sur la page affichée. Si le
+        // sort désigne une autre page, on l'affiche d'abord : sans cela, la
+        // carte qui s'illumine ne serait pas celle qui se lance.
         const index = Math.floor(Math.random() * games.length);
-        this._launch(games[index], this.cards[index]);
+        if (Math.floor(index / PER_PAGE) !== this.page) {
+            this.focusIndex = index;
+            this._renderGrid();
+        }
+        this._launch(games[index], this._cardAt(index));
     }
 
     _launch(entry, card) {

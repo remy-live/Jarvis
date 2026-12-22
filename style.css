@@ -475,8 +475,10 @@ h1.glitch {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 22px;
-    padding: 96px 5vw 40px;
+    gap: 16px;
+    /* Le bandeau fixe du haut mesure une centaine de pixels : moins de
+       place laissée ici, et il recouvrait le sous-titre. */
+    padding: 116px 5vw 20px;
     background: linear-gradient(to bottom, rgba(16, 18, 20, 0.5), rgba(16, 18, 20, 0.86));
 }
 
@@ -531,15 +533,71 @@ h1.glitch {
 
 /* --- Grille de jeux ------------------------------------ */
 
+/* Quatre colonnes fixes sur trois rangs : douze jeux par page, aucun
+   défilement. La largeur de carte en découle, et non l'inverse — c'est ce
+   qui garantit qu'une carte reste visable à la main levée. */
 .menu__grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(272px, 1fr));
-    gap: 12px;
-    width: min(1120px, 100%);
-    max-height: 54vh;
-    overflow-y: auto;
+    grid-template-columns: repeat(4, 1fr);
+    grid-auto-rows: 1fr;
+    gap: 14px;
+    width: min(1180px, 100%);
     padding: 2px;
 }
+
+/* Le pied tient sur une ligne : la grille prend toute la place restante. */
+.menu__foot { gap: 8px; }
+
+.menu__pager {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+/* Une seule page : la barre reste en place, estompée. La faire disparaître
+   déplacerait la grille sous le doigt du joueur au moment où il vise. */
+.menu__pager.is-single { opacity: 0.25; pointer-events: none; }
+
+.pager__arrow {
+    width: 52px;
+    height: 52px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
+    background: rgba(23, 26, 29, 0.76);
+    color: var(--text-strong);
+    font-size: 26px;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+}
+
+.pager__arrow:hover:not(:disabled),
+.pager__arrow.is-targeted { border-color: var(--accent); background: rgba(36, 41, 46, 0.9); }
+.pager__arrow:disabled { opacity: 0.3; cursor: default; }
+
+.pager__dots { display: flex; gap: 8px; }
+
+.pager__dot {
+    min-width: 40px;
+    height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: rgba(23, 26, 29, 0.6);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.pager__dot.is-active {
+    border-color: var(--accent);
+    background: rgba(36, 41, 46, 0.95);
+    color: var(--text-strong);
+}
+
+.pager__dot:hover,
+.pager__dot.is-targeted { border-color: var(--accent); color: var(--text-strong); }
 
 .menu__empty {
     grid-column: 1 / -1;
@@ -548,13 +606,18 @@ h1.glitch {
     color: var(--text-muted);
 }
 
+/* Tuile verticale plutôt que ligne : à deux mètres, une icône large au-
+   dessus du nom se lit mieux qu'un texte posé à côté d'elle. */
 .card {
     position: relative;
     display: flex;
-    align-items: center;
-    gap: 14px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 10px;
     width: 100%;
-    padding: 16px 18px;
+    min-height: 112px;
+    padding: 16px 16px 14px;
     border: 1px solid var(--line);
     border-radius: var(--radius-m);
     background: rgba(23, 26, 29, 0.76);
@@ -941,7 +1004,9 @@ h1.glitch {
 /* Petits écrans : le menu passe en colonne unique */
 @media (max-width: 720px) {
     .menu { padding: 88px 16px 28px; gap: 16px; }
-    .menu__grid { grid-template-columns: 1fr; max-height: 58vh; }
+    .menu__grid { grid-template-columns: repeat(2, 1fr); }
+    .card { min-height: 96px; padding: 12px; }
+    .pager__arrow { width: 44px; height: 44px; }
     .card__desc { display: none; }
     .view-vignette { width: 160px; height: 120px; right: 14px; bottom: 14px; }
 }

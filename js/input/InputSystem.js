@@ -101,6 +101,7 @@ export class InputSystem {
         // au mauvais endroit.
         this.diagnostics = {
             delegateAsked: null,   // ce que la configuration a décidé
+            delegateMeasured: null,  // ce que la mesure a tranché, si elle a eu lieu
             renderer: null,        // carte graphique vue par WebGL
             models: {},            // kind → { delegate, source, tries, loadMs }
             cost: { hand: 0, pose: 0, face: 0 },     // ms, moyenne glissante
@@ -277,6 +278,22 @@ export class InputSystem {
      * modèles. Un changement de palier en pleine partie ne se voit donc
      * pas autrement que par un décor un peu plus grossier.
      */
+    /**
+     * Impose une définition d'analyse, hors des paliers de qualité.
+     *
+     * Sert au banc d'essai : mesurer l'effet de la définition demande de la
+     * changer sans toucher au reste du palier. Le palier suivant la reprend
+     * en main.
+     */
+    setAnalysisSize(width, height) {
+        if (width === this._analysis.width && height === this._analysis.height) return;
+
+        this._analysis = { width, height };
+        this.analysisCanvas.width = width;
+        this.analysisCanvas.height = height;
+        this.workerClient?.resize(width, height);
+    }
+
     applyQuality(level) {
         this.qualityName = level.name;
         this._maxFps = level.maxFps;
@@ -442,6 +459,101 @@ export class InputSystem {
             }
             return false;
         }
+    }
+
+    /**
+     * Mesure quel délégué est le plus rapide, et s'en souvient.
+     *
+     * « auto » reposait sur une règle : garder le GPU sauf si WebGL est
+     * émulé. Sur la borne, cette règle se trompe du tout au tout — le GPU y
+     * est deux à six fois PLUS LENT que le processeur sur les trois modèles,
+     * un circuit intégré passant plus de temps à transférer l'image et à
+     * relire le résultat qu'à calculer. Aucune règle écrite d'avance ne peut
+     * prévoir cela : seule la mesure le peut.
+     *
+     * Le résultat est gardé par machine, repéré par sa carte graphique : une
+     * mise à jour de pilote ou un autre poste refait la mesure, le même
+     * poste ne la refait jamais.
+     *
+     * @returns {Promise<{delegate: string, gpu: number|null, cpu: number|null}|null>}
+     */
+    async calibrateDelegate({ samples = 6, onStatus = null } = {}) {
+        if (this.backend !== 'worker' || this.mode !== 'vision') return null;
+
+        const before = this._delegateOverride;
+        const temps = {};
+
+        try {
+            for (const delegate of ['GPU', 'CPU']) {
+                onStatus?.(`ÉTALONNAGE ${delegate}...`);
+                if (!await this.setDelegate(delegate)) { temps[delegate] = null; continue; }
+
+                // Les premières images paient le réveil des modèles : on les
+                // laisse passer avant de compter.
+                await wait(900);
+                this.resetMeasures();
+                temps[delegate] = await this._awaitCost('hand', samples);
+            }
+        } catch (error) {
+            console.warn('⚠️ Étalonnage interrompu :', error?.message || error);
+        }
+
+        const gpu = temps.GPU ?? null;
+        const cpu = temps.CPU ?? null;
+
+        // Sans mesure exploitable des deux côtés, on garde l'état d'avant
+        // plutôt que de trancher sur un seul chiffre.
+        let choisi = null;
+        if (gpu !== null && cpu !== null) choisi = cpu < gpu ? 'CPU' : 'GPU';
+        else if (gpu !== null) choisi = 'GPU';
+        else if (cpu !== null) choisi = 'CPU';
+
+        await this.setDelegate(choisi ?? before);
+        if (choisi) this._rememberDelegate(choisi, { gpu, cpu });
+
+        return choisi ? { delegate: choisi, gpu, cpu } : null;
+    }
+
+    /** Coût moyen d'un modèle sur N mesures, ou null si rien n'arrive. */
+    async _awaitCost(kind, samples) {
+        const deadline = performance.now() + CALIBRATION_TIMEOUT;
+
+        while (performance.now() < deadline) {
+            if (this.diagnostics.samples[kind] >= samples) {
+                return this.diagnostics.cost[kind] / this.diagnostics.samples[kind];
+            }
+            await wait(120);
+        }
+        return this.diagnostics.samples[kind]
+            ? this.diagnostics.cost[kind] / this.diagnostics.samples[kind]
+            : null;
+    }
+
+    /** Clé de mémorisation : la carte graphique, pas l'utilisateur. */
+    _delegateKey() {
+        const renderer = this.diagnostics.renderer || 'inconnu';
+        return `jarvis.delegate.${renderer.replace(/\s+/g, '_').slice(0, 80)}`;
+    }
+
+    _rememberDelegate(delegate, mesures) {
+        try {
+            localStorage.setItem(this._delegateKey(), JSON.stringify({
+                delegate, ...mesures, le: new Date().toISOString().slice(0, 10)
+            }));
+        } catch { /* navigation privée : on se contente de la session */ }
+    }
+
+    /** Délégué retenu lors d'un étalonnage précédent, ou null. */
+    rememberedDelegate() {
+        try {
+            const brut = localStorage.getItem(this._delegateKey());
+            return brut ? JSON.parse(brut) : null;
+        } catch { return null; }
+    }
+
+    /** Oublie la mesure : le prochain démarrage réétalonne. */
+    forgetDelegate() {
+        try { localStorage.removeItem(this._delegateKey()); } catch { /* ignoré */ }
     }
 
     /**
@@ -1443,9 +1555,15 @@ export class InputSystem {
             }
         };
 
-        const delegate = this._delegateOverride || resolveDelegate();
-        this.diagnostics.delegateAsked = delegate;
         this.diagnostics.renderer = detectRenderer();
+
+        // Une mesure faite sur CETTE machine prime sur toute règle écrite
+        // d'avance : c'est le seul juge fiable, le GPU pouvant être plus
+        // lent que le processeur sans qu'aucun indice ne l'annonce.
+        const memorise = this.rememberedDelegate();
+        const delegate = this._delegateOverride || memorise?.delegate || resolveDelegate();
+        this.diagnostics.delegateAsked = delegate;
+        this.diagnostics.delegateMeasured = memorise || null;
 
         try {
             await this.workerClient.init({
@@ -1666,6 +1784,11 @@ function detectRenderer() {
 
 /** Tracé du maillage facial pour la vignette de debug. */
 /** Ambre pour le côté gauche de la personne, cyan pour son côté droit. */
+/** Patience maximale pour une mesure d'étalonnage, en millisecondes. */
+const CALIBRATION_TIMEOUT = 12000;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const COLOR_LEFT = '#d9a441';
 const COLOR_RIGHT = '#5fc9d9';
 

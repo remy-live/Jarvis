@@ -39,6 +39,16 @@ class JarvisArcade {
                 this.updateStatus(mode === 'kinect' ? 'KINECT PRÊTE' : 'SYSTÈME PRÊT', 100);
                 if (mode === 'kinect') this.engine.header.setNotice('KINECT');
                 this.finishBoot();
+
+                // Premier démarrage sur cette machine : on mesure quel délégué y
+                // est le plus rapide plutôt que de le supposer. Après l'amorçage,
+                // car la mesure a besoin que la boucle de jeu tourne ; et sans
+                // bloquer, car le menu reste utilisable pendant ces quelques
+                // secondes. Une seule fois : le résultat est retenu par carte
+                // graphique.
+                if (mode === 'vision' && !this.inputs.rememberedDelegate()) {
+                    this._etalonnerDelegue();
+                }
             } else {
                 // Sans caméra on reste sur l'écran de boot le temps
                 // d'expliquer la situation et les commandes de secours.
@@ -47,6 +57,31 @@ class JarvisArcade {
         } catch (error) {
             console.error('CRITICAL BOOT ERROR:', error);
             this.showFatalError(error);
+        }
+    }
+
+    /**
+     * Étalonne le délégué au tout premier démarrage sur une machine.
+     *
+     * Le choix entre GPU et processeur ne se devine pas : sur la borne, le
+     * GPU est deux à six fois plus lent. Quelques secondes de mesure une
+     * seule fois valent mieux qu'une règle qui se trompe à chaque partie.
+     * Un échec n'empêche rien : on garde le choix par défaut.
+     */
+    async _etalonnerDelegue() {
+        try {
+            this.engine?.header?.setNotice('ÉTALONNAGE');
+            const resultat = await this.inputs.calibrateDelegate();
+            this.engine?.header?.setNotice(null);
+            if (resultat) {
+                const chiffres = ['gpu', 'cpu']
+                    .filter((k) => resultat[k] !== null)
+                    .map((k) => `${k.toUpperCase()} ${resultat[k].toFixed(0)} ms`)
+                    .join(' · ');
+                console.log(`⚙️ Délégué retenu : ${resultat.delegate} (${chiffres})`);
+            }
+        } catch (error) {
+            console.warn('⚠️ Étalonnage impossible :', error?.message || error);
         }
     }
 
