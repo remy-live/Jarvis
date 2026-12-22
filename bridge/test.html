@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Pont Kinect — test</title>
+<style>
+    :root { color-scheme: dark; }
+
+    body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 20px;
+        background: #0b0f14;
+        color: #e2e8f0;
+        font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0; font-weight: 600; }
+
+    #etat {
+        padding: 6px 14px;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        border-radius: 4px;
+        background: rgba(148, 163, 184, 0.08);
+    }
+    #etat[data-ok="oui"] { color: #7ec98f; border-color: rgba(126, 201, 143, 0.5); }
+    #etat[data-ok="non"] { color: #e0706a; border-color: rgba(224, 112, 106, 0.5); }
+
+    canvas {
+        background: #06090d;
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 6px;
+        max-width: 100%;
+    }
+
+    table { border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 3px 12px; text-align: left; }
+    th { color: rgba(226, 232, 240, 0.5); font-weight: 500; }
+    td { color: #cbd5e1; }
+
+    .aide {
+        max-width: 640px;
+        color: rgba(226, 232, 240, 0.55);
+        font-size: 12px;
+    }
+    .aide code {
+        color: #8fa6b8;
+        background: rgba(148, 163, 184, 0.1);
+        padding: 1px 5px;
+        border-radius: 3px;
+    }
+</style>
+</head>
+<body>
+
+<h1>PONT KINECT — TEST</h1>
+<div id="etat">connexion…</div>
+
+<canvas id="vue" width="640" height="360"></canvas>
+
+<table>
+    <thead>
+        <tr><th>corps</th><th>main gauche</th><th>main droite</th><th>articulations</th></tr>
+    </thead>
+    <tbody id="corps"></tbody>
+</table>
+
+<div class="aide" id="aide" hidden>
+    Le pont ne répond pas. Lancez-le depuis <code>bridge/KinectBridge</code> avec
+    <code>dotnet run</code>, et vérifiez qu'il annonce <em>Capteur ouvert</em>.
+</div>
+
+<script>
+// Le pont n'écoute que sur localhost : une page servie ailleurs ne
+// l'atteindra pas, et c'est voulu — rien de tout ceci ne doit sortir
+// de la machine.
+const PORT = 8181;
+
+const vue = document.getElementById('vue');
+const ctx = vue.getContext('2d');
+const etat = document.getElementById('etat');
+const corps = document.getElementById('corps');
+const aide = document.getElementById('aide');
+
+// Les os, dans le vocabulaire que le pont émet.
+const OS = [
+    ['spineBase', 'spineMid'], ['spineMid', 'spineShoulder'],
+    ['spineShoulder', 'neck'], ['neck', 'head'],
+
+    ['spineShoulder', 'shoulderLeft'], ['shoulderLeft', 'elbowLeft'],
+    ['elbowLeft', 'wristLeft'], ['wristLeft', 'handLeft'],
+    ['handLeft', 'handTipLeft'], ['wristLeft', 'thumbLeft'],
+
+    ['spineShoulder', 'shoulderRight'], ['shoulderRight', 'elbowRight'],
+    ['elbowRight', 'wristRight'], ['wristRight', 'handRight'],
+    ['handRight', 'handTipRight'], ['wristRight', 'thumbRight'],
+
+    ['spineBase', 'hipLeft'], ['hipLeft', 'kneeLeft'],
+    ['kneeLeft', 'ankleLeft'], ['ankleLeft', 'footLeft'],
+
+    ['spineBase', 'hipRight'], ['hipRight', 'kneeRight'],
+    ['kneeRight', 'ankleRight'], ['ankleRight', 'footRight']
+];
+
+const COULEURS = ['#8fa6b8', '#c9a227', '#7ec98f', '#c97e9b', '#9b7ec9', '#c9955e'];
+
+let socket = null;
+let recus = 0;
+let dernierDebit = 0;
+let dernierCompte = 0;
+
+function connecter() {
+    socket = new WebSocket(`ws://localhost:${PORT}/`);
+
+    socket.onopen = () => {
+        etat.dataset.ok = 'oui';
+        aide.hidden = true;
+    };
+
+    socket.onmessage = (event) => {
+        recus++;
+        let donnees;
+        try {
+            donnees = JSON.parse(event.data);
+        } catch (error) {
+            // Un JSON invalide est un défaut du pont, pas un incident
+            // réseau : il faut le voir, pas le gommer.
+            etat.dataset.ok = 'non';
+            etat.textContent = `JSON invalide : ${error.message}`;
+            return;
+        }
+        dessiner(donnees.bodies || []);
+        lister(donnees.bodies || []);
+    };
+
+    socket.onclose = () => {
+        etat.dataset.ok = 'non';
+        etat.textContent = 'pont injoignable — nouvelle tentative…';
+        aide.hidden = false;
+        effacer();
+        setTimeout(connecter, 2000);
+    };
+
+    socket.onerror = () => { /* onclose suit toujours : rien à faire ici */ };
+}
+
+function effacer() {
+    ctx.clearRect(0, 0, vue.width, vue.height);
+    corps.innerHTML = '';
+}
+
+function dessiner(bodies) {
+    ctx.clearRect(0, 0, vue.width, vue.height);
+
+    // Repère : la Kinect ne renvoie pas d'image miroir, donc le squelette
+    // part dans le sens inverse de ce qu'on attend d'un miroir. On ne
+    // corrige PAS ici — cette inversion appartient à la couche d'entrée,
+    // qui l'applique déjà pour la webcam. La voir telle quelle est utile.
+    bodies.forEach((body, index) => {
+        const couleur = COULEURS[index % COULEURS.length];
+        const j = body.joints || {};
+
+        ctx.strokeStyle = couleur;
+        ctx.lineWidth = 2;
+        for (const [a, b] of OS) {
+            const pa = j[a];
+            const pb = j[b];
+            if (!pa || !pb || pa.nx === undefined || pb.nx === undefined) continue;
+
+            ctx.beginPath();
+            ctx.moveTo(pa.nx * vue.width, pa.ny * vue.height);
+            ctx.lineTo(pb.nx * vue.width, pb.ny * vue.height);
+            ctx.stroke();
+        }
+
+        ctx.fillStyle = couleur;
+        for (const nom of Object.keys(j)) {
+            const p = j[nom];
+            if (p.nx === undefined) continue;
+
+            // Une articulation déduite plutôt que vue : plus petite, pour
+            // qu'on ne la prenne pas pour une mesure.
+            const rayon = p.inferred ? 1.5 : 3;
+            ctx.beginPath();
+            ctx.arc(p.nx * vue.width, p.ny * vue.height, rayon, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        for (const cote of ['handLeft', 'handRight']) {
+            const main = j[cote];
+            if (!main || main.nx === undefined) continue;
+            if (body[cote] !== 'closed') continue;
+
+            ctx.strokeStyle = '#e0706a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(main.nx * vue.width, main.ny * vue.height, 9, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    });
+}
+
+function lister(bodies) {
+    corps.innerHTML = '';
+    for (const body of bodies) {
+        const ligne = document.createElement('tr');
+        const compte = Object.keys(body.joints || {}).length;
+        for (const cellule of [body.id, body.handLeft, body.handRight, `${compte} / 25`]) {
+            const td = document.createElement('td');
+            td.textContent = cellule;
+            ligne.appendChild(td);
+        }
+        corps.appendChild(ligne);
+    }
+}
+
+// Débit mesuré, pas annoncé : c'est le seul chiffre qui dise si le pont
+// tient les 30 images par seconde de la Kinect.
+setInterval(() => {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+
+    dernierDebit = recus - dernierCompte;
+    dernierCompte = recus;
+    etat.textContent = `connecté · ${dernierDebit} messages/s · ${recus} au total`;
+}, 1000);
+
+connecter();
+</script>
+
+</body>
+</html>

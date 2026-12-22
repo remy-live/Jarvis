@@ -36,6 +36,16 @@
     </Reference>
   </ItemGroup>
 
+  <!-- Les assemblages de référence de .NET Framework 4.8 sont livrés par
+       Visual Studio, que la borne n'a pas. Ce paquet les apporte, ce qui
+       rend `dotnet build` suffisant : le SDK .NET seul, sans IDE. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
   <!-- Message lisible si le SDK n'est pas là, plutôt qu'une erreur de
        référence introuvable à déchiffrer. -->
   <Target Name="VerifierSdkKinect" BeforeTargets="BeforeBuild">
