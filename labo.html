@@ -611,6 +611,10 @@ function majTableaux(joueur) {
         ['joueur détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
         ['pince', joueur?.pinch ? 'fermée' : 'ouverte', joueur?.pinch ? 'ok' : ''],
         ['bras levés', joueur?.handsUp ? 'oui' : 'non'],
+        ['main suivie', inputs.kinect?._buffers?.[0]?.side || '—'],
+        ['pointage', joueur?.pointageFrais === false
+            ? 'figé (main perdue)' : (joueur?.detected ? 'suivi' : '—'),
+            joueur?.pointageFrais === false ? 'att' : ''],
         ['curseur', Number.isFinite(joueur?.x)
             ? `${joueur.x.toFixed(0)} / ${joueur.y.toFixed(0)}` : '—']
     ]);
@@ -619,7 +623,16 @@ function majTableaux(joueur) {
     remplir($('t-visage'), [
         ['visage suivi', m ? 'oui' : 'non', m ? 'ok' : 'att'],
         ['bouche ouverte', Number.isFinite(m?.mouthOpen) ? m.mouthOpen.toFixed(3) : '—',
-            (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : '']
+            (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : ''],
+        // Un visage « maintenu » est une trame que le capteur n'a pas
+        // renvoyée : le masque suit alors la tête du squelette au lieu de
+        // rester figé. Voir si cela arrive souvent explique bien des
+        // tremblements.
+        ['trame visage', inputs.kinect?.bodies?.[0]?.face
+            ? (inputs.kinect.bodies[0].face.fresh === false
+                ? 'maintenue (suit la tête)' : 'fraîche')
+            : '—',
+            inputs.kinect?.bodies?.[0]?.face?.fresh === false ? 'att' : 'ok']
     ]);
 
     const st = suivreStabilite(joueur);

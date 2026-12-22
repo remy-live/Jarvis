@@ -748,6 +748,12 @@ export class InputSystem {
             this._place(target, pos.x, pos.y, dt);
             target.isClicking = det.pinch;
 
+            // Faux quand la source a perdu la main et fige le pointeur sur
+            // sa dernière position connue. Les jeux n'en ont pas besoin — un
+            // curseur immobile se comporte comme un curseur — mais le
+            // diagnostic doit pouvoir distinguer « immobile » de « suivi ».
+            if (det.pointageFrais !== undefined) target.pointageFrais = det.pointageFrais;
+
             if (this.enablePose && det.pose) {
                 target.pose = { raw: det.pose };
                 target.poseLandmarks = this._mirror(target.id, det.pose);

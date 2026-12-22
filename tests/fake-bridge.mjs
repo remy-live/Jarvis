@@ -92,6 +92,10 @@ function skeleton(time) {
  * web soit éprouvé dans chaque état.
  */
 /** Inclinaison imposée au visage de synthèse, en degrés. */
+// Permet d'éprouver la perte de main : le capteur réel cesse régulièrement
+// de voir une main qui sort du champ ou passe derrière le corps.
+const MAINS_INTERMITTENTES = process.env.MAINS_INTERMITTENTES === '1';
+
 const TILT_DEG = 12;
 
 /**
@@ -155,6 +159,18 @@ function face(time) {
 }
 
 function frame(time) {
+    const squelette = skeleton(time);
+
+    // Une main qui disparaît une seconde sur trois : c'est le cas réel
+    // quand elle sort du champ ou passe derrière le corps. Sans cela, on
+    // ne peut pas éprouver ce que devient le pointeur à ce moment-là.
+    if (MAINS_INTERMITTENTES && Math.floor(time) % 3 === 2) {
+        for (const nom of ['handTipLeft', 'handLeft', 'wristLeft', 'thumbLeft',
+                           'handTipRight', 'handRight', 'wristRight', 'thumbRight']) {
+            delete squelette[nom];
+        }
+    }
+
     return JSON.stringify({
         t: Date.now(),
         bodies: [{
@@ -165,7 +181,7 @@ function frame(time) {
             handRight: Math.floor(time) % 2 === 0 ? 'closed' : 'open',
             handRightConfidence: Math.floor(time) % 4 === 0 ? 'high' : 'low',
             face: face(time),
-            joints: skeleton(time)
+            joints: squelette
         }]
     });
 }

@@ -187,6 +187,8 @@ export class KinectInput {
             face: makePoints(FACE_POINTS),
             faceFrame: newFaceFilters(),
             poseFilters: [],
+            ancreTete: null,
+            dernierPointage: null,
             side: null,
             spans: [],
             ratios: []
@@ -321,6 +323,8 @@ export class KinectInput {
             this._buffers[free].faceFrame = newFaceFilters();
             this._buffers[free].poseFilters = [];
             this._buffers[free].side = null;
+            this._buffers[free].ancreTete = null;
+            this._buffers[free].dernierPointage = null;
             this._buffers[free].spans = [];
             this._buffers[free].ratios = [];
         }
@@ -375,9 +379,19 @@ export class KinectInput {
         if (!hand) {
             // Squelette vu, mains hors champ : la pose et le visage restent
             // exploitables, le pointage non.
+            //
+            // Renvoyer le centre de l'écran, comme avant, y TÉLÉPORTAIT le
+            // curseur — soit, pour qui joue bras écartés, un rond rouge qui
+            // part se poser entre les deux mains dès que le capteur perd
+            // l'une d'elles, puis revient. On garde la dernière position
+            // connue : un curseur immobile se lit comme une perte de suivi,
+            // un curseur qui saute se lit comme un défaut de visée.
+            const dernier = buffer.dernierPointage;
             return {
                 active: true,
-                screenX: 0.5, screenY: 0.5,
+                screenX: dernier ? dernier.x : 0.5,
+                screenY: dernier ? dernier.y : 0.5,
+                pointageFrais: false,
                 pinch: false,
                 mouthOpen: visage?.mouthOpen ?? false,
                 pose,
@@ -406,10 +420,15 @@ export class KinectInput {
         const spread = hand.closed ? span * 0.12 : span * 0.9;
         setPoint(synth, 4, hand.tip.x + spread, hand.tip.y + spread * 0.3);
 
+        // Mémorisé pour que la perte de la main fige le curseur au lieu de
+        // le renvoyer au centre.
+        buffer.dernierPointage = { x: 1 - hand.tip.x, y: hand.tip.y };
+
         return {
             active: true,
             screenX: 1 - hand.tip.x,    // les landmarks sont en repère caméra,
             screenY: hand.tip.y,        // la position écran est miroitée
+            pointageFrais: true,
             palmScreenX: 1 - hand.palm.x,
             palmScreenY: hand.palm.y,
             pinch: hand.closed,
@@ -459,10 +478,41 @@ export class KinectInput {
         const ly = (eyeLeft.ny - eyeRight.ny) * Y_SQUARE;
         const brut = Math.hypot(lx, ly) || 0.06;
 
+        // LE VISAGE MAINTENU DOIT SUIVRE LA TÊTE.
+        //
+        // Le moteur de visage de la Kinect décroche souvent — un cinquième
+        // des images sur la borne. Le pont garde alors la dernière trame
+        // connue pendant quatre cents millisecondes, et la marque « pas
+        // fraîche ». Figés, ces points restent en place pendant que la tête
+        // bouge, puis rattrapent d'un coup au retour de la trame : le
+        // masque saute et revient plusieurs fois par seconde.
+        //
+        // L'articulation « tête » du squelette, elle, est toujours à jour.
+        // On s'en sert comme remorque : pendant un maintien, le visage est
+        // décalé du déplacement de la tête depuis le début du maintien. Il
+        // ne sait plus tourner ni grimacer, mais il reste collé au visage,
+        // ce qui est tout ce qu'on lui demande le temps d'une fraction de
+        // seconde.
+        const tete = (body.joints || {}).head;
+        const teteX = tete && tete.nx !== undefined ? this._nx(tete) : null;
+        const teteY = tete && tete.nx !== undefined ? tete.ny * Y_SQUARE : null;
+
+        let viseX = this._nx(nose);
+        let viseY = nose.ny * Y_SQUARE;
+
+        if (face.fresh === false) {
+            if (buffer.ancreTete && teteX !== null) {
+                viseX += teteX - buffer.ancreTete.x;
+                viseY += teteY - buffer.ancreTete.y;
+            }
+        } else if (teteX !== null) {
+            buffer.ancreTete = { x: teteX, y: teteY };
+        }
+
         // Lissage du repère, pas des points : voir newFaceFilters.
         const f = buffer.faceFrame;
-        const cx = f.cx.filter(this._nx(nose), dt);
-        const cy = f.cy.filter(nose.ny * Y_SQUARE, dt);
+        const cx = f.cx.filter(viseX, dt);
+        const cy = f.cy.filter(viseY, dt);
 
         // L'ÉCHELLE NE VIENT PAS DU VISAGE.
         //

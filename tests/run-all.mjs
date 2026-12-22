@@ -39,8 +39,10 @@ async function attendrePort(port, present, limite = 12000) {
 let serveur = null;
 let pont = null;
 
-function lancerFond(script, port) {
-    const enfant = spawn('node', [script, String(port)], { stdio: 'ignore', detached: false });
+function lancerFond(script, port, env = {}) {
+    const enfant = spawn('node', [script, String(port)], {
+        stdio: 'ignore', detached: false, env: { ...process.env, ...env }
+    });
     enfant.unref?.();
     return enfant;
 }
@@ -110,6 +112,15 @@ try {
     resultats.push(await suite('laboratoire', 'tests/labo.mjs'));
     resultats.push(await suite('jeux (Kinect)', 'tests/games.mjs',
         { SOURCE_ATTENDUE: 'kinect' }));
+
+    // Le pointeur et le visage quand la source décroche. Il faut un pont
+    // qui perde la main par moments : on relance le faux pont avec ce
+    // réglage plutôt que de le simuler depuis la page.
+    await fermerPont();
+    pont = lancerFond('tests/fake-bridge.mjs', PORT_PONT, { MAINS_INTERMITTENTES: '1' });
+    if (!await attendrePort(PORT_PONT, true)) throw new Error('le faux pont n\'a pas redémarré');
+    console.log('\n— pont Kinect relancé, mains intermittentes —');
+    resultats.push(await suite('pointage & visage', 'tests/pointage.mjs'));
 } finally {
     pont?.kill('SIGTERM');
     serveur?.kill('SIGTERM');
