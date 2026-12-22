@@ -20,6 +20,7 @@ export class VisionWorkerClient {
         this._sentAt = 0;
         this._hadResult = false;
         this.onResult = null;
+        this.onModel = null;   // un modèle vient d'être chargé (diagnostic)
     }
 
     /**
@@ -92,6 +93,13 @@ export class VisionWorkerClient {
                 if (msg.type === 'init-error') {
                     clearTimeout(timeout);
                     fail(msg.message);
+                    return;
+                }
+
+                // Peut arriver avant comme après 'ready' : le premier modèle
+                // est chargé pendant l'initialisation, les autres à la demande.
+                if (msg.type === 'model') {
+                    this.onModel?.(msg);
                     return;
                 }
 

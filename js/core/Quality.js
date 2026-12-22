@@ -88,6 +88,16 @@ export class Quality {
         return `${this.current.name}${this.auto ? ' (auto)' : ''}`;
     }
 
+    /**
+     * Gênes que baisser la qualité n'a pas soignées, et qu'on a donc
+     * renoncé à traiter ainsi. C'est une information de diagnostic de
+     * premier plan : elle dit que le goulot est AILLEURS que dans la
+     * vision, et qu'il est inutile de dégrader davantage l'image.
+     */
+    get abandoned() {
+        return [...this._giveUp];
+    }
+
     /** Applique un palier et le verrouille : plus d'ajustement automatique. */
     force(level) {
         this.auto = false;

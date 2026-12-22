@@ -7,6 +7,7 @@ import { Quality } from './Quality.js';
 import { CursorController } from '../input/CursorController.js';
 import { CaptureStudio } from '../capture/CaptureStudio.js';
 import { Header } from '../ui/Header.js';
+import { DebugPanel } from '../ui/DebugPanel.js';
 
 /**
  * MOTEUR
@@ -46,6 +47,7 @@ export class Engine {
 
         this.header = new Header(this);
         this.capture = new CaptureStudio(this);
+        this.debug = new DebugPanel(this);
 
         this._onKeyDown = (event) => this._handleKey(event);
         window.addEventListener('keydown', this._onKeyDown);
@@ -69,6 +71,8 @@ export class Engine {
             case 'r': this.capture.toggleRecording(); break;
             case 'g': this.capture.openGallery(); break;
             case 'f': this.stats.toggle(); break;
+            // `D` est déjà pris : il penche la tête en mode souris.
+            case 'i': this.debug.toggle(); break;
             default: break;
         }
     }
@@ -224,6 +228,7 @@ export class Engine {
 
             this.capture.renderOverlay(this.display.ctx, this.display.virtW, this.display.virtH);
             this.stats.render(this.display.ctx, dt);
+            this.debug.update();
             this.display.done();
 
             // Le compteur de FPS tourne en permanence, même masqué :

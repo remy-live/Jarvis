@@ -91,6 +91,26 @@ export class InputSystem {
         this.lastInferenceMs = 0;
         this.trackedPlayers = CONFIG.vision.defaultPlayers;
 
+        // --- DIAGNOSTIC (panneau de la touche D) ---
+        //
+        // Le coût global ne suffit pas à comprendre un ralentissement :
+        // les trois détecteurs s'alternent et n'ont pas du tout le même
+        // prix — le maillage facial coûte plusieurs fois une main. Une
+        // moyenne unique les confond, et c'est ce qui nous a fait chercher
+        // au mauvais endroit.
+        this.diagnostics = {
+            delegateAsked: null,   // ce que la configuration a décidé
+            renderer: null,        // carte graphique vue par WebGL
+            models: {},            // kind → { delegate, source, tries, loadMs }
+            cost: { hand: 0, pose: 0, face: 0 },     // ms, moyenne glissante
+            samples: { hand: 0, pose: 0, face: 0 },
+            analysesPerSec: 0,
+            cameraActual: null,    // ce que la webcam a réellement accordé
+            warnings: []
+        };
+        this._analysisCount = 0;
+        this._analysisWindowStart = 0;
+
         // Tampons réutilisés : le miroir des landmarks de pose était
         // recréé à chaque frame (33 objets × 2 joueurs × 60 fps).
         this._mirrorBuffers = [[], []];
@@ -561,8 +581,10 @@ export class InputSystem {
 
         for (const kind of toRun) {
             try {
+                const detectorStart = performance.now();
                 this._results[kind] = this[`${kind}Landmarker`].detectForVideo(this.analysisCanvas, ts);
                 this.versions[kind]++;
+                this._recordDetector(kind, performance.now() - detectorStart);
             } catch (error) {
                 // Une frame ratée ne doit jamais tuer la boucle de jeu
                 console.warn(`⚠️ Détection "${kind}" ignorée pour cette frame :`, error);
@@ -597,6 +619,33 @@ export class InputSystem {
         // il faut au moins `coût / part` millisecondes entre deux analyses.
         const target = elapsed / Math.max(0.05, CONFIG.vision.maxLoadRatio);
         this._detectionBudget = this._detectionBudget * 0.85 + target * 0.15;
+    }
+
+    /**
+     * Coût d'un détecteur en particulier, et débit réellement obtenu.
+     *
+     * Le débit est MESURÉ sur une fenêtre glissante d'une seconde, pas
+     * déduit du coût : entre le cadencement, les images sautées et les
+     * analyses évitées, le calcul théorique et la réalité divergent — et
+     * c'est justement l'écart qui renseigne.
+     */
+    _recordDetector(kind, ms) {
+        const diag = this.diagnostics;
+        if (!(kind in diag.cost)) return;
+
+        diag.cost[kind] = diag.samples[kind] === 0 ? ms : diag.cost[kind] * 0.85 + ms * 0.15;
+        diag.samples[kind]++;
+
+        this._analysisCount++;
+        const now = performance.now();
+        if (!this._analysisWindowStart) this._analysisWindowStart = now;
+
+        const elapsed = now - this._analysisWindowStart;
+        if (elapsed >= 1000) {
+            diag.analysesPerSec = (this._analysisCount * 1000) / elapsed;
+            this._analysisCount = 0;
+            this._analysisWindowStart = now;
+        }
     }
 
     /**
@@ -649,6 +698,7 @@ export class InputSystem {
         this._results[kind] = payload;
         this.versions[kind]++;
         this.lastInferenceMs = ms;
+        this._recordDetector(kind, ms);
         this._lastDetectionTime = performance.now();
     }
 
@@ -1089,6 +1139,22 @@ export class InputSystem {
 
         this.workerClient = new VisionWorkerClient();
         this.workerClient.onResult = (msg) => this._onWorkerResult(msg);
+        this.workerClient.onModel = ({ kind, delegate, source, tries, loadMs }) => {
+            this.diagnostics.models[kind] = { delegate, source, tries, loadMs };
+
+            // Le worker a dû se rabattre : la configuration demandait un
+            // délégué, il a fallu en essayer un autre, ou aller chercher le
+            // modèle ailleurs. Silencieux jusqu'ici, et pourtant décisif.
+            if (tries > 1) {
+                this.diagnostics.warnings.push(
+                    `${kind} : ${tries} tentatives avant d'aboutir sur ${delegate}`
+                );
+            }
+        };
+
+        const delegate = resolveDelegate();
+        this.diagnostics.delegateAsked = delegate;
+        this.diagnostics.renderer = detectRenderer();
 
         try {
             await this.workerClient.init({
@@ -1102,7 +1168,7 @@ export class InputSystem {
                 fallbackModels: label === 'local' && CONFIG.vision.useCdnFallback
                     ? resolve(CONFIG.vision.cdn.models)
                     : null,
-                delegate: resolveDelegate(),
+                delegate,
                 players: this.trackedPlayers,
                 warmup: this._activeDetectors()[0] || 'hand',
                 analysisWidth: this._analysis.width,
@@ -1141,6 +1207,8 @@ export class InputSystem {
      */
     async _createLandmarkers({ wasm, models, label }) {
         this._delegate = resolveDelegate();
+        this.diagnostics.delegateAsked = this._delegate;
+        this.diagnostics.renderer = detectRenderer();
         this._modelPaths = models;
         this._fallbackModelPaths = label === 'local' && CONFIG.vision.useCdnFallback
             ? CONFIG.vision.cdn.models
@@ -1215,6 +1283,18 @@ export class InputSystem {
 
         this.stream = stream;
         this.video.srcObject = stream;
+
+        // Ce qu'on demande et ce qu'on obtient ne coïncident pas toujours :
+        // une webcam qui ne sait pas faire du 960×540 rend autre chose sans
+        // prévenir, et on décode alors plus de pixels que prévu.
+        const settings = stream.getVideoTracks()[0]?.getSettings?.();
+        if (settings) {
+            this.diagnostics.cameraActual = {
+                width: settings.width,
+                height: settings.height,
+                frameRate: settings.frameRate
+            };
+        }
 
         await new Promise((resolve, reject) => {
             const timeout = setTimeout(() => reject(new Error('CAMERA_TIMEOUT')), 10000);

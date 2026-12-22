@@ -100,12 +100,28 @@ function ensure(kind) {
         const paths = [setup.models[kind], setup.fallbackModels?.[kind]].filter(Boolean);
         const delegates = setup.delegate === 'GPU' ? ['GPU', 'CPU'] : [setup.delegate];
         let lastError = null;
+        let tries = 0;
 
         for (const path of paths) {
             for (const delegate of delegates) {
+                tries++;
                 try {
+                    const started = performance.now();
                     landmarkers[kind] = await createLandmarker(kind, path, delegate);
                     loading[kind] = null;
+
+                    // Le repli en cascade peut aboutir ailleurs que là où le
+                    // thread principal croyait aller : un délégué GPU refusé
+                    // dans le worker bascule ici sans que personne le sache.
+                    // Le diagnostic a besoin du délégué RÉELLEMENT obtenu.
+                    self.postMessage({
+                        type: 'model',
+                        kind,
+                        delegate,
+                        source: path,
+                        tries,
+                        loadMs: performance.now() - started
+                    });
                     return;
                 } catch (error) {
                     lastError = error;
