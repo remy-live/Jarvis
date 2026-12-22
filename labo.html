@@ -182,6 +182,7 @@ const couches = { pose: true, hand: true, face: true, numeros: false, fond: true
 // quand je désactive le miroir ». On suit l'observation.
 let miroir = true;
 let miroirRegle = false;      // vrai dès que l'utilisateur a touché au bouton
+let vuesCouleur = 0;          // compteur d'images couleur lu sur la borne
 
 const lignes = [];
 function journal(texte, classe = '') {
@@ -363,10 +364,14 @@ function brancherFlux(chemin, nom, surBlob) {
     });
 }
 
-brancherFlux('/color', 'couleur', (blob) => createImageBitmap(blob).then((bitmap) => {
-    imageCouleur?.close?.();
-    imageCouleur = bitmap;
-}).catch(() => {}));
+// L'IMAGE COULEUR VIENT DE LA BORNE, PLUS DE LA PAGE.
+//
+// Le laboratoire ouvrait son propre abonnement à /color. Depuis que la
+// borne en ouvre un pour son retour vidéo, c'était un doublon : deux
+// sockets, deux décodages, deux fois le débit, et une divergence possible
+// entre ce que la page montre et ce que les jeux reçoivent. On lit
+// désormais la même image, ce qui fait du laboratoire un témoin du chemin
+// réellement emprunté en partie.
 
 brancherFlux('/depth', 'profondeur', (blob) => createImageBitmap(blob).then((bitmap) => {
     const c = $('profondeur');
@@ -378,8 +383,10 @@ brancherFlux('/depth', 'profondeur', (blob) => createImageBitmap(blob).then((bit
 }).catch(() => {}));
 
 setInterval(() => {
-    debit = { couleur: compte.couleur, profondeur: compte.profondeur };
-    compte.couleur = 0; compte.profondeur = 0;
+    const vues = inputs.kinect?.colorFrames || 0;
+    debit = { couleur: vues - vuesCouleur, profondeur: compte.profondeur };
+    vuesCouleur = vues;
+    compte.profondeur = 0;
 }, 1000);
 
 // ------------------------------------------------------------------ tracés
@@ -524,6 +531,7 @@ function boucle(timestamp) {
     if (couches.fond) {
         ctx.save();
         if (miroir) { ctx.translate(vue.width, 0); ctx.scale(-1, 1); }
+        imageCouleur = inputs.kinect?.colorImage || null;
         if (inputs.mode === 'kinect') {
             // Surtout pas la webcam en repli : le squelette vient du capteur
             // Kinect, qui ne vise ni au même endroit ni avec le même champ.
@@ -621,9 +629,10 @@ function majTableaux(joueur) {
         ['coût mains', cout('hand')],
         ['coût pose', cout('pose')],
         ['coût visage', cout('face')],
-        ['pont couleur', socketsOuverts.couleur
-            ? `${debit.couleur}/s · ${(octets.couleur / 1024).toFixed(0)} ko` : 'absent',
-            socketsOuverts.couleur ? 'ok' : 'att'],
+        ['pont couleur', inputs.kinect?.colorSocket?.readyState === 1
+            ? `${debit.couleur}/s · ${((inputs.kinect.colorBytes || 0) / 1024).toFixed(0)} ko`
+            : 'absent',
+            inputs.kinect?.colorSocket?.readyState === 1 ? 'ok' : 'att'],
         ['pont profondeur', socketsOuverts.profondeur
             ? `${debit.profondeur}/s · ${(octets.profondeur / 1024).toFixed(0)} ko` : 'absent',
             socketsOuverts.profondeur ? 'ok' : 'att']
@@ -886,7 +895,8 @@ rendreEndurance();
  */
 function majBandeau() {
     const b = $('bandeau');
-    const imagesAbsentes = !socketsOuverts.couleur && !socketsOuverts.profondeur;
+    const couleurOuverte = inputs.kinect?.colorSocket?.readyState === 1;
+    const imagesAbsentes = !couleurOuverte && !socketsOuverts.profondeur;
     // Le squelette et les images arrivent par des voies distinctes : le pont
     // peut très bien fournir l'un sans l'autre, et annoncer « pont absent »
     // dans ce cas envoie chercher la panne au mauvais endroit.

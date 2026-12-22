@@ -190,6 +190,17 @@ export class KinectInput {
     constructor(options = {}) {
         this.port = options.port || CONFIG.kinect?.port || 8181;
 
+        // UN SEUL NOM D'HÔTE POUR TOUS LES FLUX.
+        //
+        // Le pont déclare « http://localhost:<port>/ » et HttpListener
+        // compare l'en-tête Host au préfixe : une demande à 127.0.0.1 est
+        // refusée alors que le port répond. Le laboratoire demandait les
+        // images à 127.0.0.1 pendant que le squelette arrivait par
+        // localhost — il recevait donc le squelette, croyait le pont absent
+        // et dessinait par-dessus la webcam. Une seule source, et la
+        // divergence n'est plus possible.
+        this.host = options.host || CONFIG.kinect?.host || 'localhost';
+
         /**
          * Inversion horizontale, appliquée à la source pour que le squelette,
          * la main et le pointeur restent d'accord entre eux.
@@ -230,6 +241,13 @@ export class KinectInput {
 
         this._retryTimer = null;
         this._closed = false;
+        this.colorSocket = null;
+        this.colorImage = null;
+        this.colorFrames = 0;
+        this.colorBytes = 0;
+        this._colorGen = 0;
+        this._colorDelay = 1000;
+        this._colorBusy = false;
     }
 
     /**
@@ -242,10 +260,80 @@ export class KinectInput {
         return this.connected && performance.now() - this.lastMessageAt < 2000;
     }
 
+    /**
+     * Abonnement au flux couleur du capteur.
+     *
+     * Sans lui, un joueur ne voit pas où il est : la borne n'affichait que
+     * le retour de la webcam, muet en mode Kinect. « On ne voit rien sinon
+     * de où on est. »
+     *
+     * Les deux pièges déjà payés dans le laboratoire sont évités ici :
+     *
+     *  - Le NOM D'HÔTE doit être le même que celui du flux squelette. Le
+     *    pont déclare « http://localhost:<port>/ » et HttpListener compare
+     *    l'en-tête Host au préfixe : une demande à 127.0.0.1 est refusée
+     *    alors que le port répond.
+     *
+     *  - Une génération identifie l'abonnement courant. Fermer un socket
+     *    déclenche son `onclose`, qui replanifie une ouverture : sans ce
+     *    repère, une relance doublait les abonnements, puis quadruplait,
+     *    chacun décodant ses propres images.
+     *
+     * Les images qui arrivent pendant qu'une autre se décode sont sautées :
+     * `createImageBitmap` est asynchrone, et un décodage par image sur une
+     * machine lente s'empile sans fin.
+     */
+    _connectColor() {
+        if (this._closed || CONFIG.kinect?.feedback === false) return;
+        clearTimeout(this._colorTimer);
+        const moi = ++this._colorGen;
+
+        if (this.colorSocket) {
+            const vieux = this.colorSocket;
+            this.colorSocket = null;
+            vieux.onclose = null; vieux.onmessage = null; vieux.onopen = null;
+            try { vieux.close(); } catch { /* déjà fermé */ }
+        }
+
+        let prise;
+        try {
+            prise = new WebSocket(`ws://${this.host}:${this.port}/color`);
+        } catch {
+            this._colorTimer = setTimeout(() => this._connectColor(), this._colorDelay);
+            return;
+        }
+        this.colorSocket = prise;
+        prise.binaryType = 'blob';
+
+        prise.onopen = () => { if (moi === this._colorGen) this._colorDelay = 1000; };
+
+        prise.onclose = () => {
+            if (moi !== this._colorGen) return;
+            this._colorDelay = Math.min((this._colorDelay || 1000) * 2, 30000);
+            this._colorTimer = setTimeout(() => this._connectColor(), this._colorDelay);
+        };
+
+        prise.onerror = () => {};
+
+        prise.onmessage = (event) => {
+            if (moi !== this._colorGen || typeof event.data === 'string') return;
+            this.colorFrames++;
+            this.colorBytes = event.data.size;
+            if (this._colorBusy) return;
+            this._colorBusy = true;
+            createImageBitmap(event.data).then((bitmap) => {
+                if (moi !== this._colorGen) { bitmap.close(); return; }
+                this.colorImage?.close?.();
+                this.colorImage = bitmap;
+            }).catch(() => {}).finally(() => { this._colorBusy = false; });
+        };
+    }
+
     connect() {
         this._closed = false;
+        this._connectColor();
         try {
-            this.socket = new WebSocket(`ws://localhost:${this.port}/`);
+            this.socket = new WebSocket(`ws://${this.host}:${this.port}/`);
         } catch (error) {
             this._scheduleRetry();
             return;
@@ -286,8 +374,14 @@ export class KinectInput {
     dispose() {
         this._closed = true;
         clearTimeout(this._retryTimer);
+        clearTimeout(this._colorTimer);
+        this._colorGen++;              // neutralise les événements en vol
         this.socket?.close();
         this.socket = null;
+        this.colorSocket?.close();
+        this.colorSocket = null;
+        this.colorImage?.close?.();
+        this.colorImage = null;
         this.connected = false;
     }
 

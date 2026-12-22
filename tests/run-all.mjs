@@ -112,6 +112,7 @@ try {
     resultats.push(await suite('laboratoire', 'tests/labo.mjs'));
     resultats.push(await suite('jeux (Kinect)', 'tests/games.mjs',
         { SOURCE_ATTENDUE: 'kinect' }));
+    resultats.push(await suite('retour vidéo', 'tests/retour.mjs'));
 
     // Le pointeur et le visage quand la source décroche. Il faut un pont
     // qui perde la main par moments : on relance le faux pont avec ce

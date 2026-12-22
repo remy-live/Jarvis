@@ -347,8 +347,15 @@ export class InputSystem {
     setCameraMode(mode) {
         this.feedbackCanvas.classList.remove('view-vignette', 'view-fullscreen');
 
-        // Sans caméra, afficher un rectangle noir n'apporte rien
-        if (this.mode !== 'vision' || mode === 'hidden') {
+        // Sans caméra, afficher un rectangle noir n'apporte rien. Mais la
+        // Kinect, elle, EN A UNE : son flux couleur alimente le retour depuis
+        // qu'il est branché. Cette condition le masquait dans tous les modes
+        // sauf « vision », et un joueur devant la borne ne voyait donc pas où
+        // il se tenait — « on ne voit rien sinon de où on est ».
+        const aUneSource = this.mode === 'vision'
+            || (this.mode === 'kinect' && CONFIG.kinect?.feedback !== false);
+
+        if (!aUneSource || mode === 'hidden') {
             this.feedbackCanvas.style.display = 'none';
             return;
         }
@@ -683,10 +690,17 @@ export class InputSystem {
      * précisément ce qu'il ne faut pas ajouter à ce projet.
      */
     _updateFromKinect(display, dt, p1, p2) {
-        // La webcam ne sert plus qu'au décor : on la recopie, sans jamais
-        // l'analyser. C'est l'inférence qui coûtait cher, pas l'affichage.
-        if (this.video && this.video.readyState >= 2
-            && this.feedbackCanvas.style.display !== 'none') {
+        // LE DÉCOR, SANS JAMAIS D'ANALYSE : c'est l'inférence qui coûtait
+        // cher, pas l'affichage.
+        //
+        // La condition exigeait une webcam prête. Or la borne n'en ouvre pas
+        // forcément une en mode Kinect : le retour restait alors noir et le
+        // joueur ne voyait pas où il se tenait. L'image du capteur suffit
+        // désormais, et passe avant la webcam quand les deux sont là —
+        // c'est le capteur qui fournit le squelette.
+        const aUneImage = Boolean(this.kinect?.colorImage)
+            || (this.video && this.video.readyState >= 2);
+        if (aUneImage && this.feedbackCanvas.style.display !== 'none') {
             this._drawCameraFeedback();
         }
 
@@ -816,11 +830,35 @@ export class InputSystem {
         const w = this.feedbackCanvas.width;
         const h = this.feedbackCanvas.height;
 
+        // EN MODE KINECT, L'IMAGE VIENT DU CAPTEUR.
+        //
+        // La webcam est éteinte dans ce mode : le retour restait noir et le
+        // joueur ne voyait pas où il se tenait. L'image couleur du capteur
+        // prend sa place, avec le MÊME miroir — c'est lui qui accorde le
+        // retour au curseur, lequel est calculé en repère écran.
+        const kinect = this.mode === 'kinect' && this.kinect?.colorImage;
+        const source = kinect ? this.kinect.colorImage
+            : (this.video?.readyState >= 2 ? this.video : null);
+
+        // LE MIROIR NE S'APPLIQUE PAS AUX DEUX SOURCES.
+        //
+        // Un flux webcam est retourné pour que le joueur s'y reconnaisse.
+        // L'image couleur du capteur, elle, s'accorde déjà au curseur tel
+        // que la borne le calcule : la retourner l'en écartait.
+        //
+        // Mesuré, mire du faux pont dont une tache suit la main : le curseur
+        // tombait à 265 px de cette tache avec le miroir, à 34 px sans, sur
+        // un canevas de 960 px de large. Ce n'est pas un réglage d'allure,
+        // c'est la différence entre viser juste et viser à côté.
         ctx.save();
-        ctx.translate(w, 0);
-        ctx.scale(-1, 1); // effet miroir : plus naturel pour le joueur
-        ctx.drawImage(this.video, 0, 0, w, h);
+        if (!kinect) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+        if (source) ctx.drawImage(source, 0, 0, w, h);
         ctx.restore();
+
+        if (!source) {
+            ctx.fillStyle = '#05080f';
+            ctx.fillRect(0, 0, w, h);
+        }
 
         if (this.useGhost) {
             ctx.fillStyle = 'rgba(255, 0, 0, 0.6)';
