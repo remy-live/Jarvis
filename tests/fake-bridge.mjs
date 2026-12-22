@@ -60,13 +60,17 @@ function skeleton(time) {
     };
 
     const out = {};
-    for (const [name, [rawNx, ny]] of Object.entries(joints)) {
+    for (const [name, [rawNx, rawNy]] of Object.entries(joints)) {
         // Le vrai capteur rend un repère déjà inversé par rapport à celui de
         // MediaPipe — constaté sur la borne, où la borne doit le retourner.
         // Le squelette ci-dessus est écrit dans le repère intuitif (côté
         // droit de la personne à gauche de l'image, comme une photo), donc
         // on l'inverse ici pour imiter le capteur plutôt que l'intuition.
-        const nx = 1 - rawNx;
+        const nx = 1 - rawNx + bruit();
+
+        // Le squelette de la Kinect tremble comme ses points de visage :
+        // c'est ce que le côté web doit amortir.
+        const ny = rawNy + bruit();
 
         out[name] = {
             // Le repère métrique de la Kinect : approximé, personne ne le
@@ -89,6 +93,22 @@ function skeleton(time) {
  */
 /** Inclinaison imposée au visage de synthèse, en degrés. */
 const TILT_DEG = 12;
+
+/**
+ * Bruit injecté dans les points du capteur, en coordonnées normalisées.
+ * 0,004 vaut environ huit pixels sur la largeur : l'ordre de grandeur du
+ * tremblement observé sur le capteur. La tête et le visage de synthèse
+ * étant par ailleurs immobiles, tout mouvement mesuré en sortie vient de ce
+ * bruit, ce qui rend le lissage mesurable.
+ */
+const SENSOR_NOISE = 0.004;
+
+/** Bruit déterministe, pour que deux exécutions se ressemblent. */
+let graine = 1;
+function bruit() {
+    graine = (graine * 1103515245 + 12345) % 2147483648;
+    return ((graine / 2147483648) * 2 - 1) * SENSOR_NOISE;
+}
 
 /** Facteur ramenant l'ordonnée normalisée à l'unité de l'abscisse (16/9). */
 const Y_SQUARE = 9 / 16;
@@ -118,9 +138,9 @@ function face(time) {
         // Un cinquième des images sans convergence, comme le vrai moteur
         fresh: Math.floor(time * 30) % 5 !== 0,
         points: {
-            eyeLeft: { nx: Number(nx(tete.x + dx).toFixed(4)), ny: tete.y - 0.012 + dy },
-            eyeRight: { nx: Number(nx(tete.x - dx).toFixed(4)), ny: tete.y - 0.012 - dy },
-            nose: { nx: Number(nx(tete.x).toFixed(4)), ny: tete.y + 0.012 },
+            eyeLeft: { nx: Number((nx(tete.x + dx) + bruit()).toFixed(4)), ny: tete.y - 0.012 + dy + bruit() },
+            eyeRight: { nx: Number((nx(tete.x - dx) + bruit()).toFixed(4)), ny: tete.y - 0.012 - dy + bruit() },
+            nose: { nx: Number((nx(tete.x) + bruit()).toFixed(4)), ny: tete.y + 0.012 + bruit() },
             mouthCornerLeft: { nx: Number(nx(tete.x + ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 },
             mouthCornerRight: { nx: Number(nx(tete.x - ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 }
         },

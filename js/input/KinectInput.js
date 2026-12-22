@@ -24,6 +24,7 @@
  *     jusqu'à ce que le pont expose la trame « visage » du SDK.
  */
 import { CONFIG } from '../core/Config.js';
+import { OneEuroFilter, Vec2Filter } from './filters.js';
 
 /** Nombre de points d'un squelette MediaPipe, que l'on imite. */
 const POSE_POINTS = 33;
@@ -40,6 +41,60 @@ const FACE_POINTS = 468;
    ramène les deux axes à la même unité, condition sans laquelle une
    rotation n'en est pas une. */
 const Y_SQUARE = 9 / 16;
+
+/**
+ * Filtres du repère du visage.
+ *
+ * Les cinq points du capteur tremblent de quelques pixels, et la
+ * construction du maillage amplifie ce bruit : les points extrêmes sont
+ * posés à deux écarts d'yeux du nez, donc tout tressaillement de l'axe y
+ * est doublé. Lisser le REPÈRE plutôt que chaque point garde le visage
+ * rigide, coûte quatre filtres au lieu de treize, et traite le bruit là où
+ * il est amplifié plutôt qu'après coup.
+ *
+ * Les coupures tiennent compte du bruit propre à chaque grandeur, mesuré
+ * plutôt que supposé. L'orientation est la plus bruitée de loin : l'écart
+ * entre les yeux ne fait que cent trente pixels, de sorte qu'un
+ * tressaillement de quatre pixels par œil se traduit par près de trois
+ * degrés, qu'une échelle de deux écarts reporte ensuite aux extrémités du
+ * visage. Elle est donc filtrée fermement, de même que l'échelle, dont tout
+ * mouvement est du bruit puisqu'un visage ne change pas de taille.
+ *
+ * Ce filtrage appuyé ne coûte aucune réactivité là où elle compte : les
+ * expressions ne viennent pas de cette géométrie mais des verdicts du
+ * capteur, qui ne passent par aucun filtre. Une bouche s'ouvre donc sans
+ * retard, même si le repère du visage, lui, est tenu fermement.
+ *
+ * Le cosinus et le sinus sont filtrés séparément plutôt que l'angle, ce qui
+ * évite le saut de ±180° au passage du demi-tour.
+ */
+/**
+ * Lissage des articulations, plus souple que celui du visage.
+ *
+ * Un visage ne se déplace guère ; un gardien de but plonge. La coupure au
+ * repos reste donc haute et la réactivité à la vitesse forte, de sorte que
+ * le filtre s'efface dès que le membre part — c'est précisément ce que le
+ * filtre « 1 € » sait faire, et la raison de le préférer ici à une moyenne
+ * glissante.
+ */
+const POSE_SMOOTHING = { minCutoff: 1.5, beta: 0.05 };
+
+/**
+ * Avance qu'une main doit prendre sur l'autre pour lui ravir le pointage,
+ * en fraction de la hauteur d'image. Trois pour cent valent une trentaine
+ * de pixels : au-delà du tremblement du capteur, en deçà d'un geste voulu.
+ */
+const HAND_SWITCH_MARGIN = 0.03;
+
+function newFaceFilters() {
+    return {
+        cx: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
+        cy: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
+        span: new OneEuroFilter({ minCutoff: 0.25, beta: 0.003 }),
+        cos: new OneEuroFilter({ minCutoff: 0.3, beta: 0.004 }),
+        sin: new OneEuroFilter({ minCutoff: 0.3, beta: 0.004 })
+    };
+}
 
 /**
  * Articulation Kinect → indice MediaPipe.
@@ -94,7 +149,10 @@ export class KinectInput {
         this._buffers = [0, 1].map(() => ({
             pose: makePoints(POSE_POINTS),
             hand: makePoints(HAND_POINTS),
-            face: makePoints(FACE_POINTS)
+            face: makePoints(FACE_POINTS),
+            faceFrame: newFaceFilters(),
+            poseFilters: [],
+            side: null
         }));
 
         this._retryTimer = null;
@@ -175,9 +233,10 @@ export class KinectInput {
      * Même signature et même forme de retour que `FallbackInput.sample`.
      * @returns {Array<object>} une entrée par place de joueur
      */
-    sample() {
+    sample(dt = 1 / 30) {
         const assigned = this._assignSlots();
-        return assigned.map((body, index) => this._buildDetection(body, this._buffers[index]));
+        return assigned.map((body, index) =>
+            this._buildDetection(body, this._buffers[index], dt));
     }
 
     /**
@@ -205,12 +264,19 @@ export class KinectInput {
             const free = this._slots.indexOf(null);
             if (free === -1) break;    // deux joueurs suffisent
             this._slots[free] = id;
+
+            // Les filtres du visage gardent l'état du précédent occupant :
+            // sans remise à zéro, le nouveau venu verrait son visage glisser
+            // depuis la position de l'autre.
+            this._buffers[free].faceFrame = newFaceFilters();
+            this._buffers[free].poseFilters = [];
+            this._buffers[free].side = null;
         }
 
         return this._slots.map((id) => (id ? tracked.get(id) : null));
     }
 
-    _buildDetection(body, buffer) {
+    _buildDetection(body, buffer, dt) {
         if (!body) return { active: false };
 
         const joints = body.joints || {};
@@ -223,9 +289,19 @@ export class KinectInput {
             const joint = joints[name];
             if (!joint || joint.nx === undefined) continue;
 
-            const point = pose[POSE_MAP[name]];
-            point.x = this._nx(joint);
-            point.y = joint.ny;
+            const index = POSE_MAP[name];
+            const point = pose[index];
+
+            // Le squelette passe par un filtre, comme le visage. Celui de
+            // MediaPipe arrivait déjà lissé par la bibliothèque, ce qui
+            // masquait l'absence de lissage ici ; celui de la Kinect est
+            // brut et tremble de plusieurs pixels à l'arrêt.
+            const filtre = buffer.poseFilters[index]
+                || (buffer.poseFilters[index] = new Vec2Filter(POSE_SMOOTHING));
+            const lisse = filtre.filter(this._nx(joint), joint.ny, dt);
+
+            point.x = lisse.x;
+            point.y = lisse.y;
 
             // Une articulation déduite plutôt que vue reste utilisable mais
             // ne doit pas passer pour une mesure.
@@ -238,9 +314,11 @@ export class KinectInput {
            droite obligerait les gauchers à se contorsionner. */
         const left = this._handOf(joints, 'Left', body.handLeft);
         const right = this._handOf(joints, 'Right', body.handRight);
-        const hand = pickHigher(left, right);
+        const choix = pickHigher(left, right, buffer.side);
+        const hand = choix.hand;
+        buffer.side = choix.side;
 
-        const visage = this._faceOf(body, buffer);
+        const visage = this._faceOf(body, buffer, dt);
 
         if (!hand) {
             // Squelette vu, mains hors champ : la pose et le visage restent
@@ -307,7 +385,7 @@ export class KinectInput {
      *
      * @returns {{points: Array, mouthOpen: boolean}|null}
      */
-    _faceOf(body, buffer) {
+    _faceOf(body, buffer, dt) {
         const face = body.face;
         const eyeLeft = face?.points?.eyeLeft;
         const eyeRight = face?.points?.eyeRight;
@@ -325,14 +403,23 @@ export class KinectInput {
         // qu'une inclinaison de tête y paraît 1,78 fois plus forte qu'elle
         // n'est. Tourner le repère dans cet espace faisait pencher le visage
         // bien au-delà du réel.
-        const cx = this._nx(nose);
-        const cy = nose.ny * Y_SQUARE;
-
         const lx = this._nx(eyeLeft) - this._nx(eyeRight);
         const ly = (eyeLeft.ny - eyeRight.ny) * Y_SQUARE;
-        const span = Math.hypot(lx, ly) || 0.06;
-        const cos = lx / span;
-        const sin = ly / span;
+        const brut = Math.hypot(lx, ly) || 0.06;
+
+        // Lissage du repère, pas des points : voir newFaceFilters.
+        const f = buffer.faceFrame;
+        const cx = f.cx.filter(this._nx(nose), dt);
+        const cy = f.cy.filter(nose.ny * Y_SQUARE, dt);
+        const span = f.span.filter(brut, dt);
+
+        // Le cosinus et le sinus lissés séparément ne forment plus un
+        // vecteur unitaire : on le renormalise.
+        const fc = f.cos.filter(lx / brut, dt);
+        const fs = f.sin.filter(ly / brut, dt);
+        const norme = Math.hypot(fc, fs) || 1;
+        const cos = fc / norme;
+        const sin = fs / norme;
 
         // (u, v) exprimés en largeurs d'yeux, tournés selon l'axe, puis
         // rendus à la convention normalisée de MediaPipe.
@@ -417,10 +504,27 @@ export class KinectInput {
 }
 
 /** La main la plus haute à l'écran, c'est-à-dire de plus petite ordonnée. */
-function pickHigher(a, b) {
-    if (!a) return b;
-    if (!b) return a;
-    return a.tip.y <= b.tip.y ? a : b;
+/**
+ * Choisit la main qui pointe, avec hystérésis.
+ *
+ * Prendre simplement la plus haute faisait sauter le pointeur d'une main à
+ * l'autre dès qu'elles passaient à hauteur voisine : le tremblement du
+ * capteur suffit alors à faire basculer le choix plusieurs fois par
+ * seconde, et le curseur traverse l'écran à chaque fois. La main en cours
+ * garde donc la main tant que l'autre ne la dépasse pas nettement.
+ *
+ * @param {string|null} current - le côté retenu à l'image précédente
+ * @returns {{hand: object|null, side: string|null}}
+ */
+function pickHigher(a, b, current) {
+    if (!a) return { hand: b, side: b ? 'right' : null };
+    if (!b) return { hand: a, side: 'left' };
+
+    const marge = current === 'left' ? -HAND_SWITCH_MARGIN
+        : current === 'right' ? HAND_SWITCH_MARGIN : 0;
+
+    const gauche = a.tip.y - marge <= b.tip.y;
+    return gauche ? { hand: a, side: 'left' } : { hand: b, side: 'right' };
 }
 
 function makePoints(count) {

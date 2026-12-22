@@ -168,6 +168,7 @@ let octetsProfondeur = 0;
 let dernierCorpsRecu = 0;
 let visageRelevés = 0;
 let visageMaintenus = 0;
+const historiqueTete = [];
 
 /* Diagnostic du pont lui-même. Un ancien processus resté sur le port
    ignore les chemins et renvoie du squelette partout : la page affichait
@@ -242,6 +243,17 @@ connecter('/', (texte) => {
         // Fréquence des trous du moteur de visage. Le pont maintient le
         // dernier visage connu pendant ces trous ; sans cette mesure, un
         // moteur qui décroche souvent passerait inaperçu.
+        // Tremblement : la page montre les données BRUTES du capteur, sans
+        // le lissage dont bénéficie le jeu. Le mesurer permet de distinguer
+        // le bruit normal du capteur d'un vrai défaut, au lieu de le cacher.
+        const tete = corps[0]?.joints?.head;
+        if (tete) {
+            historiqueTete.push({ x: tete.nx, y: tete.ny, t: dernierCorpsRecu });
+            while (historiqueTete.length && dernierCorpsRecu - historiqueTete[0].t > 1000) {
+                historiqueTete.shift();
+            }
+        }
+
         const v = corps[0]?.face;
         if (v) {
             visageRelevés++;
@@ -453,6 +465,26 @@ function etatVisage(face) {
     return [detail, part > 33 ? 'warn' : ''];
 }
 
+/**
+ * Écart-type de la position de la tête sur la dernière seconde, en pixels
+ * de l'image couleur. Mesure le bruit brut du capteur : le jeu, lui, lisse
+ * ce signal avant de s'en servir.
+ */
+function tremblement() {
+    if (historiqueTete.length < 10) return ['—', ''];
+
+    const n = historiqueTete.length;
+    const mx = historiqueTete.reduce((a, p) => a + p.x, 0) / n;
+    const my = historiqueTete.reduce((a, p) => a + p.y, 0) / n;
+    const variance = historiqueTete.reduce(
+        (a, p) => a + (p.x - mx) ** 2 * 1920 ** 2 + (p.y - my) ** 2 * 1080 ** 2, 0) / n;
+    const ecart = Math.sqrt(variance);
+
+    const texte = `${ecart.toFixed(1)} px (données brutes, le jeu les lisse)`;
+    if (ecart > 12) return [`${texte} — anormal, vérifiez l'éclairage`, 'warn'];
+    return [texte, ''];
+}
+
 function visee(body) {
     const tete = body?.joints?.head;
     if (!tete || tete.ny === undefined) return ['—', ''];
@@ -540,7 +572,8 @@ function rafraichir() {
             : '—'],
         ['Distance', ...distance(body)],
         ['Cadrage', ...cadrage(body)],
-        ['Visée', ...visee(body)]
+        ['Visée', ...visee(body)],
+        ['Tremblement', ...tremblement()]
     ]);
 
     const f = body?.face;

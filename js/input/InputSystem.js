@@ -577,7 +577,8 @@ export class InputSystem {
             console.log('🦴 Pont Kinect de retour.');
         }
 
-        const detections = this.kinect.sample();
+        // Le pas de temps nourrit le lissage adaptatif du visage.
+        const detections = this.kinect.sample(dt);
 
         // Tracé par-dessus l'image caméra : c'est la seule façon de vérifier
         // l'orientation. Si le squelette se superpose au corps, le repère

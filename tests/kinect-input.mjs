@@ -132,6 +132,72 @@ try {
     }
     console.log(`✓ inclinaison fidèle (${angle.toFixed(1)}° pour 12° imposés)`);
 
+    // --- Le bruit du capteur est bien amorti ---
+    // Le faux pont secoue ses points de ±0,004 (environ 8 px) et son visage
+    // est par ailleurs immobile : tout ce qui bouge en sortie vient de là.
+    // Le front est posé à deux écarts d'yeux du nez, donc c'est le point où
+    // l'amplification se voit le plus.
+    const releves = [];
+    for (let i = 0; i < 40; i++) {
+        releves.push(await page.evaluate(() => {
+            const p = window.jarvis.inputs.players[0].face.raw[10];
+            return { x: p.x, y: p.y };
+        }));
+        await page.waitForTimeout(60);
+    }
+
+    const moyenne = (liste) => liste.reduce((a, b) => a + b, 0) / liste.length;
+    const mx = moyenne(releves.map((p) => p.x));
+    const my = moyenne(releves.map((p) => p.y));
+    const ecart = Math.sqrt(moyenne(releves.map(
+        (p) => (p.x - mx) ** 2 * 1920 ** 2 + (p.y - my) ** 2 * 1080 ** 2)));
+
+    // Sans lissage, l'amplification porterait ce bruit à une quinzaine de
+    // pixels. Le seuil vérifie l'amortissement, pas une valeur exacte.
+    if (ecart > 6) {
+        throw new Error(`front instable : ${ecart.toFixed(1)} px d'écart-type, lissage inopérant`);
+    }
+    console.log(`✓ bruit amorti (front à ${ecart.toFixed(1)} px d'écart-type)`);
+
+    // --- Le squelette est amorti lui aussi ---
+    // La tête du faux pont est fixe, et secouée du même bruit : tout ce qui
+    // bouge en sortie est du bruit résiduel. Les membres, eux, se balancent,
+    // et l'assertion d'amplitude du pointeur plus bas garde la réactivité.
+    const tetes = [];
+    for (let i = 0; i < 40; i++) {
+        tetes.push(await page.evaluate(() => {
+            const p = window.jarvis.inputs.players[0].pose.raw[0];
+            return { x: p.x, y: p.y };
+        }));
+        await page.waitForTimeout(50);
+    }
+    const tx = moyenne(tetes.map((p) => p.x));
+    const ty = moyenne(tetes.map((p) => p.y));
+    const ecartTete = Math.sqrt(moyenne(tetes.map(
+        (p) => (p.x - tx) ** 2 * 1920 ** 2 + (p.y - ty) ** 2 * 1080 ** 2)));
+
+    if (ecartTete > 4) {
+        throw new Error(`tête instable : ${ecartTete.toFixed(1)} px d'écart-type, squelette non lissé`);
+    }
+    console.log(`✓ squelette amorti (tête à ${ecartTete.toFixed(1)} px d'écart-type)`);
+
+    // --- Le pointeur ne saute pas d'une main à l'autre ---
+    // Sans hystérésis sur le choix de la main, le bruit du capteur fait
+    // basculer le pointage dès que les deux mains passent à hauteur voisine,
+    // et le curseur traverse l'écran à chaque bascule.
+    const trace = [];
+    for (let i = 0; i < 80; i++) {
+        trace.push(await page.evaluate(() => window.jarvis.inputs.players[0].x));
+        await page.waitForTimeout(35);
+    }
+    const largeur = await page.evaluate(() => window.jarvis.engine.display.virtW);
+    const sauts = trace.filter((x, i) => i > 0 && Math.abs(x - trace[i - 1]) > largeur * 0.15).length;
+
+    if (sauts > 2) {
+        throw new Error(`${sauts} sauts du pointeur sur ${trace.length} relevés : hystérésis inopérante`);
+    }
+    console.log(`✓ pointage stable (${sauts} saut(s) sur ${trace.length} relevés)`);
+
     // --- Les expressions arrivent jusqu'au contrat joueur ---
     const bouches = [];
     for (let i = 0; i < 18; i++) {
