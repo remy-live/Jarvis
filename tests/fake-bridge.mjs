@@ -73,7 +73,7 @@ function skeleton(time) {
             // lit côté web, mais le format doit être complet.
             x: Number(((nx - 0.5) * 1.6).toFixed(3)),
             y: Number(((0.5 - ny) * 1.6).toFixed(3)),
-            z: 2.2,
+            z: 2.6,
             nx: Number(nx.toFixed(4)),
             ny: Number(ny.toFixed(4)),
             inferred: false

@@ -396,13 +396,53 @@ function remplir(table, lignes) {
  * en panne.
  */
 function distance(body) {
-    const z = body?.joints?.spineBase?.z;
-    if (!z) return ['—', ''];
+    const joints = body?.joints;
+    if (!joints) return ['—', ''];
 
+    // spineBase sort du cadre dès que le joueur est trop près, et sa
+    // profondeur devient alors fantaisiste. On prend la première
+    // articulation du tronc réellement vue.
+    const source = ['spineShoulder', 'head', 'spineMid', 'neck', 'spineBase']
+        .map((nom) => joints[nom])
+        .find((p) => p && !p.inferred && p.ny >= 0 && p.ny <= 1);
+
+    if (!source) return ['aucune articulation fiable', 'bad'];
+
+    const z = source.z;
     const texte = `${z.toFixed(2)} m`;
-    if (z < 1.5) return [`${texte} — TROP PRÈS, reculez vers 2,5 m`, 'bad'];
-    if (z > 4.0) return [`${texte} — trop loin`, 'warn'];
-    return [texte, ''];
+
+    // Champ vertical de 60° : la hauteur visible vaut environ 1,15 × la
+    // distance. Un adulte réclame donc au moins deux mètres pour tenir.
+    const hauteurVue = 1.155 * z;
+    const detail = `${texte} · ${hauteurVue.toFixed(2)} m de hauteur visible`;
+
+    if (z < 2.0) return [`${detail} — TROP PRÈS, reculez vers 2,5 m`, 'bad'];
+    if (z > 4.0) return [`${detail} — trop loin`, 'warn'];
+    return [detail, ''];
+}
+
+/**
+ * Visée verticale du capteur.
+ *
+ * La Kinect v2 n'a pas de moteur d'inclinaison : elle se vise à la main, et
+ * mal visée elle gâche la moitié de son champ. Une tête au milieu de l'image
+ * avec des jambes hors cadre signale un capteur pointé trop haut — symptôme
+ * qu'aucun recul ne corrige, et qu'on prend facilement pour un défaut de
+ * suivi.
+ */
+function visee(body) {
+    const tete = body?.joints?.head;
+    if (!tete || tete.ny === undefined) return ['—', ''];
+
+    const hauteur = `tête à ${(tete.ny * 100).toFixed(0)} % de la hauteur`;
+
+    if (tete.ny > 0.30) {
+        return [`${hauteur} — capteur visé TROP HAUT, inclinez-le vers le bas`, 'bad'];
+    }
+    if (tete.ny < 0.02) {
+        return [`${hauteur} — tête au bord, capteur visé trop bas`, 'warn'];
+    }
+    return [hauteur, ''];
 }
 
 /** Des articulations sous le bord bas de l'image = corps coupé. */
@@ -456,7 +496,8 @@ function rafraichir() {
             ? String(Object.values(body.joints || {}).filter((p) => p.inferred).length)
             : '—'],
         ['Distance', ...distance(body)],
-        ['Cadrage', ...cadrage(body)]
+        ['Cadrage', ...cadrage(body)],
+        ['Visée', ...visee(body)]
     ]);
 
     const f = body?.face;
