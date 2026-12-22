@@ -114,6 +114,7 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
             <button data-couche="face" aria-pressed="true">visage</button>
             <button data-couche="numeros" aria-pressed="false">numéros</button>
             <button data-couche="fond" aria-pressed="true">image</button>
+            <button data-couche="curseur" aria-pressed="true">curseur</button>
         </div>
         <canvas id="vue" width="640" height="480"></canvas>
     </section>
@@ -170,7 +171,7 @@ const vue = $('vue');
 const ctx = vue.getContext('2d');
 const ctxP = $('profondeur').getContext('2d');
 
-const couches = { pose: true, hand: true, face: true, numeros: false, fond: true };
+const couches = { pose: true, hand: true, face: true, numeros: false, fond: true, curseur: true };
 // LE MIROIR N'A PAS LE MÊME DÉFAUT SELON LA SOURCE.
 //
 // Un flux webcam est déjà retourné pour qui se regarde dedans : le miroir
@@ -570,11 +571,24 @@ function boucle(timestamp) {
         ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null, mainsMiroitees) : 0;
 
     // Curseur effectif : ce que les jeux reçoivent réellement.
-    if (joueur?.detected && Number.isFinite(joueur.x)) {
+    //
+    // La page n'en dessine qu'UN, celui du joueur 1. Il porte donc son nom :
+    // sur la borne, « je ne comprends pas les cercles rouges… il y en a un au
+    // tiers et l'autre aux deux tiers » — si un deuxième cercle subsiste une
+    // fois ce calque éteint, il ne vient pas d'ici, et le compte de joueurs
+    // ci-dessous dira s'il vient d'un second corps suivi.
+    if (couches.curseur && joueur?.detected && Number.isFinite(joueur.x)) {
         const cx = (miroir ? 1 - joueur.x / display.virtW : joueur.x / display.virtW) * vue.width;
         const cy = (joueur.y / display.virtH) * vue.height;
         ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(cx, cy, 12, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 18, cy); ctx.lineTo(cx + 18, cy);
+        ctx.moveTo(cx, cy - 18); ctx.lineTo(cx, cy + 18);
+        ctx.stroke();
+        ctx.fillStyle = '#ff0055';
+        ctx.font = '11px ui-monospace, monospace';
+        ctx.fillText('curseur P1', cx + 16, cy - 16);
     }
 
     majTableaux(joueur);
@@ -628,6 +642,9 @@ function majTableaux(joueur) {
     ]);
 
     remplir($('t-mains'), [
+        ['joueurs détectés',
+            `${(inputs.players || []).filter((p) => p?.detected).length}`
+            + ` sur ${(inputs.kinect?.bodies || []).length || '—'} corps`],
         ['joueur détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
         ['pince', joueur?.pinch ? 'fermée' : 'ouverte', joueur?.pinch ? 'ok' : ''],
         ['bras levés', joueur?.handsUp ? 'oui' : 'non'],

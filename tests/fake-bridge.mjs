@@ -96,6 +96,15 @@ function skeleton(time) {
 // de voir une main qui sort du champ ou passe derrière le corps.
 const MAINS_INTERMITTENTES = process.env.MAINS_INTERMITTENTES === '1';
 
+// Le capteur réel voit parfois l'articulation « cou » d'un coup trop loin.
+// Comme l'échelle du masque en dérive, une seule image suffit à envoyer le
+// front et les joues dans le coin. Ce réglage reproduit ce pic.
+const COU_INSTABLE = process.env.COU_INSTABLE === '1';
+
+// Le moteur de visage rend parfois le nez sur l'origine. Comme c'est lui
+// qui donne le centre du masque, tout ce qui en depend part dans le coin.
+const NEZ_INVALIDE = process.env.NEZ_INVALIDE === '1';
+
 const TILT_DEG = 12;
 
 /**
@@ -138,7 +147,7 @@ function face(time) {
     const dx = ecart * deforme * Math.cos(rad);
     const dy = (ecart * deforme * Math.sin(rad)) / Y_SQUARE;
 
-    return {
+    const resultat = {
         mouthOpen: phase === 1 ? 'yes' : 'no',
         mouthMoved: phase === 1 ? 'yes' : 'no',
         leftEyeClosed: phase === 2 ? 'yes' : 'no',
@@ -156,6 +165,10 @@ function face(time) {
         },
         box: { nx: nx(tete.x + 0.05), ny: tete.y - 0.06, nw: 0.1, nh: 0.13 }
     };
+    if (NEZ_INVALIDE && Math.floor(time * 3) % 8 === 5) {
+        resultat.points.nose = { nx: 0, ny: 0 };
+    }
+    return resultat;
 }
 
 function frame(time) {
@@ -164,6 +177,11 @@ function frame(time) {
     // Une main qui disparaît une seconde sur trois : c'est le cas réel
     // quand elle sort du champ ou passe derrière le corps. Sans cela, on
     // ne peut pas éprouver ce que devient le pointeur à ce moment-là.
+    if (COU_INSTABLE && Math.floor(time * 2) % 7 === 3) {
+        // Cou remonté vers le haut du cadre : la distance tête-cou triple.
+        if (squelette.neck) squelette.neck = { ...squelette.neck, ny: 0.05 };
+    }
+
     if (MAINS_INTERMITTENTES && Math.floor(time) % 3 === 2) {
         for (const nom of ['handTipLeft', 'handLeft', 'wristLeft', 'thumbLeft',
                            'handTipRight', 'handRight', 'wristRight', 'thumbRight']) {

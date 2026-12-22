@@ -117,9 +117,10 @@ try {
     // qui perde la main par moments : on relance le faux pont avec ce
     // réglage plutôt que de le simuler depuis la page.
     await fermerPont();
-    pont = lancerFond('tests/fake-bridge.mjs', PORT_PONT, { MAINS_INTERMITTENTES: '1' });
+    pont = lancerFond('tests/fake-bridge.mjs', PORT_PONT,
+        { MAINS_INTERMITTENTES: '1', NEZ_INVALIDE: '1' });
     if (!await attendrePort(PORT_PONT, true)) throw new Error('le faux pont n\'a pas redémarré');
-    console.log('\n— pont Kinect relancé, mains intermittentes —');
+    console.log('\n— pont Kinect relancé : mains intermittentes, nez aberrant —');
     resultats.push(await suite('pointage & visage', 'tests/pointage.mjs'));
 } finally {
     pont?.kill('SIGTERM');

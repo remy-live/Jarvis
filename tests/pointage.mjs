@@ -118,6 +118,57 @@ console.log(`✓ masque collé à la tête (${releve.maintenues} trames maintenu
 
 
 /* ------------------------------------------------------------------
+   UN POINT DE VISAGE ABERRANT NE DOIT PAS EMPORTER LE MASQUE
+
+   « Les points verts de la bouche restent à la bonne place, les autres se
+   retrouvent dans le coin de l'image puis reviennent très vite. »
+
+   Ce contraste désigne le coupable. Les coins de bouche sont écrits
+   directement depuis le capteur ; tout le reste est placé autour du nez.
+   Le moteur de visage de la Kinect rend des points aberrants quand son
+   ajustement se dégrade, (0,0) compris, et le pont ne rejetait que
+   l'infini et NaN — sur X seulement. Un nez sur l'origine emportait donc
+   le centre du masque, et avec lui le front, les joues et les sourcils.
+
+   L'épreuve ne suppose aucun coin : avec le miroir du pont, l'origine
+   atterrit à droite, pas à gauche. Elle mesure l'écart à la tête du
+   squelette, qui ne dépend d'aucune convention.
+
+   Exige le faux pont avec NEZ_INVALIDE=1.
+   ------------------------------------------------------------------ */
+{
+    const r = await page.evaluate(async () => {
+        let loin = 0; let vus = 0; let pire = 0;
+        const reperes = window.labo.reperes();
+        for (let i = 0; i < 180; i++) {
+            const j = window.labo.inputs.players?.[0];
+            const joue = j?.face?.raw?.[234];
+            const tete = j?.poseLandmarks?.[0];
+            if (joue?.visibility > 0 && tete?.visibility > 0) {
+                const a = window.labo.placer(joue, reperes.mains);
+                const b = window.labo.placer(tete, reperes.pose);
+                if (a && b) {
+                    vus++;
+                    const d = Math.hypot(a.x - b.x, a.y - b.y);
+                    pire = Math.max(pire, d);
+                    if (d > 150) loin++;
+                }
+            }
+            await new Promise((res) => setTimeout(res, 25));
+        }
+        return { loin, vus, pire };
+    });
+
+    if (r.vus < 50) throw new Error(`${r.vus} mesures seulement sur la joue`);
+    if (r.loin > 0) {
+        throw new Error(`la joue du masque s'écarte jusqu'à ${r.pire.toFixed(0)} px de la `
+            + `tête, ${r.loin} fois au-delà de 150 px : un point aberrant emporte le masque`);
+    }
+    console.log(`✓ un nez aberrant n'emporte plus le masque `
+        + `(écart max à la tête ${r.pire.toFixed(0)} px sur ${r.vus} mesures)`);
+}
+
+/* ------------------------------------------------------------------
    COHÉRENCE DES FAMILLES DANS LES DEUX ÉTATS DU MIROIR
 
    « Les petits points verts sautent alors que le point bleu du visage

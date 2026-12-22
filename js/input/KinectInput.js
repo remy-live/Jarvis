@@ -82,6 +82,14 @@ const POSE_SMOOTHING = { minCutoff: 1.5, beta: 0.05 };
 /** Mesures d'échelle conservées quand le squelette manque : deux secondes. */
 const SPAN_WINDOW = 120;
 
+// Garde-fou d'échelle. Un facteur de 1,6 laisse passer un rapprochement
+// franc — la taille apparente double en moins d'une seconde quand on
+// s'approche vite — et arrête un pic d'une image. La bande se construit sur
+// deux secondes avant de mordre, le temps qu'une médiane ait un sens.
+const SPAN_GARDE_FACTEUR = 1.6;
+const SPAN_GARDE_WINDOW = 60;
+const SPAN_GARDE_MIN = 60;
+
 /**
  * Mesures conservées pour le rapport visage/squelette : dix secondes.
  *
@@ -98,13 +106,26 @@ const RATIO_WINDOW = 600;
  * de les diluer. Une bouche ouverte une seconde sur deux ne déplace pas la
  * médiane ; un pas en avant, si.
  */
-function mediane(fenetre, valeur, taille) {
-    fenetre.push(valeur);
-    if (fenetre.length > taille) fenetre.shift();
+/**
+ * Un point de visage utilisable : dans le cadre, et pas sur l'origine, que
+ * le moteur de visage de la Kinect rend quand son ajustement se dégrade.
+ */
+function valide(point) {
+    return Number.isFinite(point.nx) && Number.isFinite(point.ny)
+        && point.nx > 0 && point.nx < 1
+        && point.ny > 0 && point.ny < 1;
+}
 
+function medianeDe(fenetre) {
     const triee = [...fenetre].sort((a, b) => a - b);
     const milieu = triee.length >> 1;
     return triee.length % 2 ? triee[milieu] : (triee[milieu - 1] + triee[milieu]) / 2;
+}
+
+function mediane(fenetre, valeur, taille) {
+    fenetre.push(valeur);
+    if (fenetre.length > taille) fenetre.shift();
+    return medianeDe(fenetre);
 }
 
 /**
@@ -189,6 +210,7 @@ export class KinectInput {
             poseFilters: [],
             ancreTete: null,
             dernierPointage: null,
+            spansRetenus: [],
             side: null,
             spans: [],
             ratios: []
@@ -325,6 +347,7 @@ export class KinectInput {
             this._buffers[free].side = null;
             this._buffers[free].ancreTete = null;
             this._buffers[free].dernierPointage = null;
+            this._buffers[free].spansRetenus = [];
             this._buffers[free].spans = [];
             this._buffers[free].ratios = [];
         }
@@ -463,6 +486,16 @@ export class KinectInput {
         const nose = face?.points?.nose;
         if (!eyeLeft || !eyeRight || !nose) return null;
 
+        // DEUXIÈME VERROU, CÔTÉ PAGE.
+        //
+        // Le pont filtre maintenant les points aberrants du moteur de visage,
+        // (0,0) compris. Mais une borne tourne souvent avec un pont plus
+        // ancien que la page — c'est le cas chaque fois qu'on recharge sans
+        // recompiler — et un nez sur l'origine suffit à envoyer tout le masque
+        // dans le coin de l'image. Le refus coûte trois comparaisons ; le
+        // laisser passer coûte un masque faux, que rien en aval ne rattrape.
+        if (!valide(nose) || !valide(eyeLeft) || !valide(eyeRight)) return null;
+
         const points = buffer.face;
         for (const point of points) point.visibility = 0;
 
@@ -532,10 +565,37 @@ export class KinectInput {
         // tête-cou, elle, est immédiate.
         const mesure = this._headNeck(body.joints || {});
         const hn = mesure ? f.headNeck.filter(mesure, dt) : null;
-        const span = f.span.filter(
-            hn ? mediane(buffer.ratios, brut / hn, RATIO_WINDOW) * hn
-               : mediane(buffer.spans, brut, SPAN_WINDOW),
-            dt);
+        // L'ÉCHELLE NE DOIT PAS POUVOIR S'EMBALLER.
+        //
+        // Tout ce que le masque place autour du nez est multiplié par elle.
+        // Une seule image où l'articulation tête ou cou est mal vue suffit
+        // donc à envoyer le front, les joues et les sourcils dans le coin de
+        // l'image, puis à les ramener : sur la borne, « les points de la
+        // bouche restent à la bonne place » — ils viennent du capteur, eux —
+        // « les autres se retrouvent dans le coin supérieur gauche et
+        // reviennent très vite ».
+        //
+        // Un visage ne double pas de taille d'une image à l'autre : une
+        // valeur qui s'écarte trop de la médiane récente est une erreur de
+        // suivi, pas un rapprochement. On la ramène dans la bande plausible
+        // au lieu de la laisser traverser le filtre, qu'un pic franchit
+        // presque intact.
+        let voulu = hn ? mediane(buffer.ratios, brut / hn, RATIO_WINDOW) * hn
+                       : mediane(buffer.spans, brut, SPAN_WINDOW);
+
+        // La médiane se lit SANS y verser la valeur à juger : `mediane`
+        // enregistre ce qu'on lui donne, et le pic polluerait sa propre
+        // référence. On range ensuite la valeur retenue, jamais la brute,
+        // pour qu'une rafale d'erreurs ne déplace pas la bande.
+        if (buffer.spansRetenus.length >= SPAN_GARDE_MIN) {
+            const reference = medianeDe(buffer.spansRetenus);
+            voulu = Math.min(Math.max(voulu, reference / SPAN_GARDE_FACTEUR),
+                             reference * SPAN_GARDE_FACTEUR);
+        }
+        buffer.spansRetenus.push(voulu);
+        if (buffer.spansRetenus.length > SPAN_GARDE_WINDOW) buffer.spansRetenus.shift();
+
+        const span = f.span.filter(voulu, dt);
 
         // Le cosinus et le sinus lissés séparément ne forment plus un
         // vecteur unitaire : on le renormalise.

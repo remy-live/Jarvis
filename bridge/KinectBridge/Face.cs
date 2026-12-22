@@ -206,7 +206,25 @@ namespace KinectBridge
             if (!result.FacePointsInColorSpace.ContainsKey(type)) return false;
 
             Microsoft.Kinect.PointF raw = result.FacePointsInColorSpace[type];
+
+            // LE MOTEUR DE VISAGE REND DES POINTS ABERRANTS QUAND SON AJUSTEMENT
+            // SE DÉGRADE, ET (0,0) EN FAIT PARTIE.
+            //
+            // Ne rejeter que l'infini et NaN, et seulement sur X, les laissait
+            // passer. Sur la borne, le nez tombait par moments sur l'origine ;
+            // comme c'est lui qui donne le centre du masque, tout ce qui en
+            // dépend partait dans le coin supérieur gauche de l'image et
+            // revenait aussitôt. Les coins de bouche, eux, venaient du capteur
+            // sans passer par ce centre et restaient en place — c'est ce
+            // contraste qui a désigné le coupable.
+            //
+            // Un point de visage hors du cadre couleur, ou pile sur l'origine,
+            // n'est pas une mesure. Mieux vaut l'absence : en aval, un visage
+            // absent est un cas prévu, un visage faux ne l'est pas.
             if (float.IsInfinity(raw.X) || float.IsNaN(raw.X)) return false;
+            if (float.IsInfinity(raw.Y) || float.IsNaN(raw.Y)) return false;
+            if (raw.X <= 0f || raw.Y <= 0f) return false;
+            if (raw.X >= Program.ColorWidth || raw.Y >= Program.ColorHeight) return false;
 
             point = raw;
             return true;
