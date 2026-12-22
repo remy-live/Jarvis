@@ -483,6 +483,17 @@ export class InputSystem {
         const before = this._delegateOverride;
         const temps = {};
 
+        // Chaque changement de délégué reconstruit le worker et recharge TOUS
+        // les modèles actifs. Mesurer avec les trois en ligne, c'est six
+        // chargements au lieu de deux — plusieurs minutes sur une machine
+        // lente, pendant lesquelles la borne semble figée. L'étalonnage ne
+        // chronomètre que les mains : il n'a besoin que d'elles.
+        const detecteurs = {
+            hands: this.enableHands, face: this.enableFace, pose: this.enablePose
+        };
+        const allege = detecteurs.face || detecteurs.pose;
+        if (allege) this.setActiveTrackers({ hands: true, face: false, pose: false });
+
         try {
             for (const delegate of ['GPU', 'CPU']) {
                 onStatus?.(`ÉTALONNAGE ${delegate}...`);
@@ -509,6 +520,7 @@ export class InputSystem {
         else if (cpu !== null) choisi = 'CPU';
 
         await this.setDelegate(choisi ?? before);
+        if (allege) this.setActiveTrackers(detecteurs);
         if (choisi) this._rememberDelegate(choisi, { gpu, cpu });
 
         return choisi ? { delegate: choisi, gpu, cpu } : null;

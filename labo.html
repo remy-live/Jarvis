@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>JARVIS — Laboratoire</title>
 <style>
 :root {
@@ -220,13 +221,12 @@ async function demarrerSource() {
         // resteraient vides et le laboratoire conclurait à tort qu'ils
         // manquent.
         inputs.setActiveTrackers({ hands: true, face: true, pose: true });
+        // Pas d'étalonnage automatique ici : il reconstruit le worker deux
+        // fois, ce qui fige une machine lente pendant une minute à
+        // l'ouverture d'une page dont on attend justement qu'elle réponde.
+        // Le bouton « réétalonner » le lance quand on le demande.
         if (mode === 'vision' && !inputs.rememberedDelegate()) {
-            journal('aucun délégué mémorisé : étalonnage en cours…');
-            const verdict = await inputs.calibrateDelegate();
-            if (verdict) {
-                journal(`délégué retenu : ${verdict.delegate} `
-                    + `(GPU ${verdict.gpu?.toFixed(0) ?? '—'} ms · CPU ${verdict.cpu?.toFixed(0) ?? '—'} ms)`);
-            }
+            journal('aucun délégué mémorisé — bouton « réétalonner le délégué »');
         }
     } catch (error) {
         journal(`échec de la source : ${error?.message || error}`);
@@ -245,13 +245,26 @@ const socketsOuverts = { couleur: false, profondeur: false };
 function brancherFlux(chemin, nom, surBlob) {
     const url = (CONFIG.kinect?.url || 'ws://127.0.0.1:8181').replace(/\/$/, '') + chemin;
     let socket = null;
+    let attente = 1000;
+    let prevenu = false;
     const ouvrir = () => {
         try { socket = new WebSocket(url); } catch { return; }
         socket.binaryType = 'blob';
-        socket.onopen = () => { socketsOuverts[nom] = true; journal(`flux ${nom} ouvert`); };
+        socket.onopen = () => {
+            socketsOuverts[nom] = true;
+            attente = 1000; prevenu = false;
+            journal(`flux ${nom} ouvert`);
+        };
         socket.onclose = () => {
             socketsOuverts[nom] = false;
-            setTimeout(ouvrir, 3000);
+            // Sans pont, réessayer toutes les trois secondes remplit la
+            // console de centaines d'échecs et cache tout le reste.
+            attente = Math.min(attente * 2, 30000);
+            if (!prevenu) {
+                prevenu = true;
+                journal(`flux ${nom} indisponible : tentatives espacées`);
+            }
+            setTimeout(ouvrir, attente);
         };
         socket.onerror = () => {};
         socket.onmessage = (event) => {

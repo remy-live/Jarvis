@@ -48,6 +48,33 @@ if (mode !== 'vision') {
 await page.waitForFunction(() => window.jarvis.inputs.rememberedDelegate() !== null,
     null, { timeout: 90000 });
 
+// Chaque changement de délégué reconstruit le worker et recharge tous les
+// modèles actifs : mesurer avec les trois en ligne, c'est six chargements au
+// lieu de deux. L'étalonnage doit donc n'en garder qu'un, puis tout rendre.
+const allegement = await page.evaluate(async () => {
+    const i = window.jarvis.inputs;
+    i.setActiveTrackers({ hands: true, face: true, pose: true });
+    const vus = [];
+    const vrai = i.setDelegate.bind(i);
+    i.setDelegate = async (d) => {
+        vus.push({ face: i.enableFace, pose: i.enablePose });
+        return vrai(d);
+    };
+    i.forgetDelegate();
+    await i.calibrateDelegate({ samples: 2 });
+    i.setDelegate = vrai;
+    return { vus, apres: { face: i.enableFace, pose: i.enablePose } };
+});
+if (allegement.vus.some((v) => v.face || v.pose)) {
+    throw new Error('l\'étalonnage a gardé des modèles inutiles en ligne : '
+        + JSON.stringify(allegement.vus));
+}
+if (!allegement.apres.face || !allegement.apres.pose) {
+    throw new Error('les détecteurs n\'ont pas été rendus après la mesure');
+}
+console.log(`✓ étalonnage allégé (${allegement.vus.length} changements, `
+    + 'visage et pose éteints puis rendus)');
+
 const retenu = await page.evaluate(() => window.jarvis.inputs.rememberedDelegate());
 if (!retenu?.delegate) throw new Error('aucun délégué retenu après la mesure');
 if (retenu.gpu === null && retenu.cpu === null) throw new Error('verdict sans aucune mesure');
@@ -83,6 +110,22 @@ if (reutilise !== retenu.delegate) {
     throw new Error(`second démarrage sur ${reutilise} au lieu du ${retenu.delegate} retenu`);
 }
 console.log(`✓ verdict réutilisé sans remesure (${((Date.now() - depart) / 1000).toFixed(1)} s)`);
+
+// Le laboratoire ouvre deux flux vers le pont. Sans pont, les rouvrir
+// toutes les trois secondes remplit la console de centaines d'échecs et
+// masque tout le reste — c'est ce qui rendait la page illisible. L'attente
+// doit s'espacer. (Le pont est arrêté pendant cette phase du lanceur.)
+const labo = await contexte.newPage();
+let echecsPont = 0;
+labo.on('console', (m) => { if (/8181/.test(m.text())) echecsPont++; });
+labo.on('pageerror', () => {});
+await labo.goto(`${BASE}/labo.html`, { waitUntil: 'domcontentloaded' });
+await labo.waitForTimeout(20000);
+if (echecsPont > 12) {
+    throw new Error(`${echecsPont} échecs de connexion en 20 s : la page martèle encore`);
+}
+console.log(`✓ flux du pont espacés (${echecsPont} échecs en 20 s, pas une centaine)`);
+await labo.close();
 
 console.log('\n✅ TOUT PASSE');
 await navigateur.close();

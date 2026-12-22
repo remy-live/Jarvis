@@ -217,6 +217,8 @@ export class KinectInput {
 
         this.socket.onopen = () => {
             this.connected = true;
+            this._retryDelay = 0;      // une coupure future repart vite
+            this._retryWarned = false;
             console.log('🦴 Pont Kinect connecté.');
         };
 
@@ -257,9 +259,20 @@ export class KinectInput {
         if (this._closed) return;
         clearTimeout(this._retryTimer);
 
-        // Le pont peut être lancé après la borne : on retente sans fin,
-        // mais sans marteler.
-        this._retryTimer = setTimeout(() => this.connect(), 2000);
+        // Le pont peut être lancé après la borne, donc on retente sans fin.
+        // Mais retenter toutes les deux secondes quand il n'est pas là noie
+        // la console sous des centaines d'échecs et masque les vrais
+        // messages : l'attente double à chaque essai, jusqu'à trente
+        // secondes. Un pont lancé en cours de route est toujours trouvé,
+        // avec une demi-minute d'attente au pire.
+        this._retryDelay = Math.min((this._retryDelay || 1000) * 2, 30000);
+
+        if (!this._retryWarned) {
+            this._retryWarned = true;
+            console.log('🦴 Pont Kinect absent : nouvelles tentatives espacées.');
+        }
+
+        this._retryTimer = setTimeout(() => this.connect(), this._retryDelay);
     }
 
     // ==========================================================
