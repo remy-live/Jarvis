@@ -1,6 +1,7 @@
 import { HandLandmarker, PoseLandmarker, FaceLandmarker, FilesetResolver } from '../vendor/vision_bundle.js';
 import { CONFIG } from '../core/Config.js';
 import { FallbackInput } from './FallbackInput.js';
+import { KinectInput } from './KinectInput.js';
 import { VisionWorkerClient } from './VisionWorkerClient.js';
 import { Vec2Filter, OneEuroFilter, Hysteresis } from './filters.js';
 
@@ -116,6 +117,10 @@ export class InputSystem {
         // révélée fausse sur un GPU faible mais bien réel.
         this._delegateOverride = null;
         this._activeSource = null;
+
+        /** Pont Kinect, créé seulement s'il répond au démarrage. */
+        this.kinect = null;
+        this._kinectLost = false;
         this._analysisCount = 0;
         this._analysisWindowStart = 0;
 
@@ -466,7 +471,9 @@ export class InputSystem {
         const p1 = this._createEmptyPlayer(0, 0.25, display);
         const p2 = this._createEmptyPlayer(1, 0.75, display);
 
-        if (this.mode === 'vision' && this.isReady) {
+        if (this.mode === 'kinect' && this.isReady) {
+            this._updateFromKinect(display, dt, p1, p2);
+        } else if (this.mode === 'vision' && this.isReady) {
             this._updateFromVision(timestamp, display, dt, p1, p2);
         } else {
             this._updateFromFallback(display, dt, p1, p2);
@@ -510,10 +517,58 @@ export class InputSystem {
     // ---------- MODE SOURIS / CLAVIER ----------
 
     _updateFromFallback(display, dt, p1, p2) {
-        const detections = this.fallback.sample(dt);
+        this._applyDetections(this.fallback.sample(dt), 'virtual', display, dt, p1, p2);
+    }
+
+    // ---------- MODE KINECT ----------
+
+    /**
+     * Le squelette du pont emprunte exactement le chemin du clavier.
+     *
+     * C'est délibéré : la Kinect hérite ainsi du lissage, de l'hystérésis
+     * du pincement, de l'identité des joueurs et du miroir, au lieu d'en
+     * redéfinir une version à elle. Un troisième chemin d'inférence est
+     * précisément ce qu'il ne faut pas ajouter à ce projet.
+     */
+    _updateFromKinect(display, dt, p1, p2) {
+        // La webcam ne sert plus qu'au décor : on la recopie, sans jamais
+        // l'analyser. C'est l'inférence qui coûtait cher, pas l'affichage.
+        if (this.video && this.video.readyState >= 2
+            && this.feedbackCanvas.style.display !== 'none') {
+            this._drawCameraFeedback();
+        }
+
+        if (!this.kinect?.available) {
+            // Le pont a lâché en cours de route : la souris prend le relais
+            // plutôt que de laisser la borne figée sur un dernier squelette.
+            if (!this._kinectLost) {
+                this._kinectLost = true;
+                this.fallback.enable();
+                console.warn('⚠️ Pont Kinect muet, bascule sur souris/clavier.');
+            }
+            this._updateFromFallback(display, dt, p1, p2);
+            return;
+        }
+
+        if (this._kinectLost) {
+            this._kinectLost = false;
+            console.log('🦴 Pont Kinect de retour.');
+        }
+
+        this._applyDetections(this.kinect.sample(), 'kinect', display, dt, p1, p2);
+    }
+
+    /**
+     * Traitement commun à toute source qui livre des landmarks tout faits,
+     * par opposition à MediaPipe qui les produit image par image.
+     *
+     * @param {Array<object>} detections - une entrée par place de joueur
+     * @param {string} type - ce qu'on inscrit dans `player.type`
+     */
+    _applyDetections(detections, type, display, dt, p1, p2) {
         const targets = [p1, p2];
 
-        // Le clavier et la souris produisent des données neuves chaque frame
+        // Ces sources produisent des données neuves à chaque frame
         if (this.enableHands) this.versions.hand++;
         if (this.enablePose) this.versions.pose++;
         if (this.enableFace) this.versions.face++;
@@ -524,21 +579,32 @@ export class InputSystem {
             const pos = display.toVirtual(det.screenX, det.screenY);
 
             target.detected = true;
-            target.type = 'virtual';
+            target.type = type;
             this._place(target, pos.x, pos.y, dt);
             target.isClicking = det.pinch;
 
-            if (this.enablePose) {
+            if (this.enablePose && det.pose) {
                 target.pose = { raw: det.pose };
                 target.poseLandmarks = this._mirror(target.id, det.pose);
             }
-            if (this.enableFace) {
+
+            // Une source peut n'avoir aucun visage à offrir — c'est le cas
+            // de la trame « corps » de la Kinect. Poser un objet vide ferait
+            // croire aux jeux qu'un visage est suivi.
+            if (this.enableFace && det.face) {
                 target.face = { raw: det.face, mouthOpen: det.mouthOpen, nose: { x: target.x, y: target.y } };
             }
-            if (this.enableHands) {
+
+            if (this.enableHands && det.hand) {
                 target.hand = { raw: det.hand, x: pos.x, y: pos.y };
                 target.indexTip = { x: target.x, y: target.y };
-                target.handCenter = { x: target.x, y: target.y + display.virtH * 0.07 };
+
+                // La Kinect connaît la paume ; le clavier ne peut que la
+                // deviner sous le pointeur.
+                target.handCenter = det.palmScreenX !== undefined
+                    ? display.toVirtual(det.palmScreenX, det.palmScreenY)
+                    : { x: target.x, y: target.y + display.virtH * 0.07 };
+
                 target.raw = { size: display.virtH * 0.1 };
             }
         });
@@ -1112,6 +1178,32 @@ export class InputSystem {
      * @returns {Promise<'vision'|'fallback'>} le mode réellement actif
      */
     async initialize(onStatus = () => {}) {
+        // La Kinect passe avant la webcam : quand elle est là, elle fait le
+        // suivi sur son propre matériel et dispense la borne de toute
+        // inférence. On garde malgré tout la webcam ouverte pour l'image de
+        // fond — c'est l'analyse qui coûte cher, pas l'affichage.
+        if (this._kinectWanted()) {
+            onStatus('RECHERCHE DU PONT KINECT...', 20);
+
+            if (await this._tryKinect()) {
+                try {
+                    onStatus('OUVERTURE DE LA CAMÉRA...', 65);
+                    await this._setupCamera();
+                    this._watchVideoFrames();
+                } catch (error) {
+                    // Sans webcam, la Kinect pilote quand même : les jeux
+                    // perdent leur décor, pas leurs commandes.
+                    this.feedbackCanvas.style.display = 'none';
+                    console.warn('⚠️ Kinect sans image de fond :', error?.message || error);
+                }
+
+                this.mode = 'kinect';
+                this.isReady = true;
+                console.log('✅ InputSystem : mode KINECT (squelette fourni par le pont)');
+                return this.mode;
+            }
+        }
+
         try {
             onStatus('CHARGEMENT DES MODÈLES IA...', 35);
             await this._loadVisionModels(onStatus);
@@ -1133,6 +1225,38 @@ export class InputSystem {
         }
 
         return this.mode;
+    }
+
+    /**
+     * Ouvre le pont Kinect et attend qu'il se manifeste.
+     *
+     * Une WebSocket ouverte ne prouve rien : le pont peut tourner sans
+     * capteur et ne jamais rien émettre. On attend du trafic.
+     *
+     * @returns {Promise<boolean>}
+     */
+    /** Faut-il seulement chercher le pont ? (voir CONFIG.kinect.enabled) */
+    _kinectWanted() {
+        const setting = CONFIG.kinect?.enabled;
+        if (setting === true) return true;
+        if (setting !== 'auto') return false;
+
+        return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
+    }
+
+    async _tryKinect() {
+        this.kinect = new KinectInput({ port: CONFIG.kinect.port });
+        this.kinect.connect();
+
+        const deadline = performance.now() + CONFIG.kinect.waitMs;
+        while (performance.now() < deadline) {
+            if (this.kinect.available) return true;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+
+        this.kinect.dispose();
+        this.kinect = null;
+        return false;
     }
 
     /** Force le mode souris/clavier (bouton "continuer sans caméra"). */

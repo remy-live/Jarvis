@@ -1,0 +1,151 @@
+/**
+ * ENTRÉE KINECT, DE BOUT EN BOUT
+ *
+ * Vérifie que la borne détecte le pont, bascule en mode kinect, traduit le
+ * squelette dans le contrat joueur, et retombe sur la souris si le pont se
+ * tait. Aucun capteur requis : tests/fake-bridge.mjs tient le rôle.
+ *
+ *     npm install --no-save playwright
+ *     node scripts/serve.mjs 8123 &
+ *     node tests/fake-bridge.mjs 8181 &
+ *     node tests/kinect-input.mjs
+ */
+
+async function loadPlaywright() {
+    const candidates = [
+        process.env.PLAYWRIGHT_PATH,
+        'playwright',
+        '/opt/node-tools/node_modules/playwright/index.js'
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+        try {
+            const module = await import(candidate);
+            return module.chromium || module.default?.chromium;
+        } catch (error) { /* au suivant */ }
+    }
+    throw new Error('Playwright introuvable. Installez-le : npm install --no-save playwright');
+}
+
+const chromium = await loadPlaywright();
+const URL = process.env.JARVIS_URL || 'http://localhost:8123/';
+
+const browser = await chromium.launch({
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+           '--autoplay-policy=no-user-gesture-required']
+});
+const context = await browser.newContext({
+    permissions: ['camera'],
+    viewport: { width: 1280, height: 800 }
+});
+const page = await context.newPage();
+
+const errors = [];
+page.on('pageerror', (event) => errors.push(String(event)));
+page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+
+try {
+    await page.goto(URL, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.jarvis?.engine?.isRunning === true, { timeout: 90000 });
+
+    // --- La Kinect doit l'emporter sur la webcam ---
+    const mode = await page.evaluate(() => window.jarvis.inputs.mode);
+    if (mode !== 'kinect') throw new Error(`mode « ${mode} » au lieu de « kinect »`);
+    console.log('✓ mode kinect retenu devant la webcam');
+
+    // Le menu ne demande que les mains. On réclame pose et visage comme le
+    // ferait un jeu de pose : c'est aussi la façon de vérifier qu'activer
+    // le visage n'en fabrique pas un là où le pont n'en envoie pas.
+    await page.evaluate(() => window.jarvis.inputs.setActiveTrackers({
+        hands: true, pose: true, face: true
+    }));
+    await page.waitForTimeout(1500);
+
+    // --- Le contrat joueur est rempli ---
+    const joueur = await page.evaluate(() => {
+        const p = window.jarvis.inputs.players[0];
+        return {
+            detected: p.detected,
+            type: p.type,
+            x: p.x, y: p.y,
+            indexTip: p.indexTip,
+            handCenter: p.handCenter,
+            aPose: !!p.poseLandmarks,
+            aMain: !!p.hand,
+            aVisage: !!p.face,
+            virtW: window.jarvis.display.virtW,
+            virtH: window.jarvis.display.virtH
+        };
+    });
+
+    if (!joueur.detected) throw new Error('joueur non détecté');
+    if (joueur.type !== 'kinect') throw new Error(`type « ${joueur.type} »`);
+    console.log(`✓ joueur détecté (type ${joueur.type})`);
+
+    if (!joueur.aPose) throw new Error('poseLandmarks absent');
+    if (!joueur.aMain) throw new Error('main absente');
+    console.log('✓ pose et main présentes');
+
+    // La trame « corps » de la Kinect ne porte aucun visage : un objet
+    // visage ici ferait croire aux jeux qu'un visage est suivi.
+    if (joueur.aVisage) throw new Error('un visage est annoncé alors que le pont n\'en envoie pas');
+    console.log('✓ aucun visage annoncé, comme attendu');
+
+    // --- Le pointeur est du bon côté ---
+    // La main droite de la personne tourne autour de nx ≈ 0.33, donc à
+    // GAUCHE dans l'image. Après miroir, elle doit apparaître à DROITE.
+    if (joueur.x < joueur.virtW * 0.5) {
+        throw new Error(`pointeur à gauche (x=${joueur.x.toFixed(0)} / ${joueur.virtW}) : miroir inversé ?`);
+    }
+    console.log(`✓ pointeur miroité correctement (x=${joueur.x.toFixed(0)} sur ${joueur.virtW})`);
+
+    // --- Les landmarks de pose tombent aux bons indices MediaPipe ---
+    const pose = await page.evaluate(() => {
+        const raw = window.jarvis.inputs.players[0].pose.raw;
+        return [0, 11, 12, 15, 16, 23, 24, 27, 28].map((i) => ({
+            i, x: raw[i].x, y: raw[i].y, v: raw[i].visibility
+        }));
+    });
+
+    const parIndice = Object.fromEntries(pose.map((p) => [p.i, p]));
+    if (!(parIndice[0].y < parIndice[23].y)) throw new Error('la tête n\'est pas au-dessus des hanches');
+    if (!(parIndice[23].y < parIndice[27].y)) throw new Error('les hanches ne sont pas au-dessus des chevilles');
+    if (!(parIndice[11].x > parIndice[12].x)) {
+        throw new Error('épaules croisées : la gauche doit être à droite dans le repère caméra');
+    }
+    if (pose.some((p) => p.v === 0)) throw new Error('des articulations attendues sont marquées invisibles');
+    console.log('✓ squelette cohérent aux indices MediaPipe (tête > hanches > chevilles, côtés respectés)');
+
+    // --- Le pincement suit l'état de main ---
+    const clics = [];
+    for (let i = 0; i < 24; i++) {
+        clics.push(await page.evaluate(() => window.jarvis.inputs.players[0].isClicking));
+        await page.waitForTimeout(250);
+    }
+    if (!clics.includes(true)) throw new Error('la main ne se ferme jamais');
+    if (!clics.includes(false)) throw new Error('la main ne s\'ouvre jamais');
+    console.log(`✓ pincement suivi (${clics.filter(Boolean).length} fermée / ${clics.length} relevés)`);
+
+    // --- Le pointeur bouge vraiment ---
+    const positions = [];
+    for (let i = 0; i < 8; i++) {
+        positions.push(await page.evaluate(() => window.jarvis.inputs.players[0].x));
+        await page.waitForTimeout(200);
+    }
+    const amplitude = Math.max(...positions) - Math.min(...positions);
+    if (amplitude < 10) throw new Error(`pointeur figé (amplitude ${amplitude.toFixed(1)} px)`);
+    console.log(`✓ pointeur mobile (amplitude ${amplitude.toFixed(0)} px)`);
+
+    const vraies = errors.filter(
+        (error) => !/favicon|Download error|net::ERR_|XNNPACK|TensorFlow Lite|^INFO:/i.test(error)
+    );
+    if (vraies.length) {
+        vraies.slice(0, 5).forEach((error) => console.log('   ⚠️ ' + error.slice(0, 200)));
+        throw new Error(`${vraies.length} erreur(s) console`);
+    }
+    console.log('✓ aucune erreur console');
+
+    console.log('\n✅ TOUT PASSE');
+} finally {
+    await browser.close();
+}

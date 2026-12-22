@@ -30,9 +30,14 @@ class JarvisArcade {
             this.engine = new Engine(this.display, this.inputs);
             this.engine.loadGame(MenuHolo);
 
-            if (mode === 'vision') {
+            // La Kinect est une source de plein exercice, au même titre que
+            // la webcam : elle ne doit pas atterrir dans la branche « pas de
+            // caméra », qui retient la borne sur l'écran de démarrage en
+            // attendant un clic.
+            if (mode === 'vision' || mode === 'kinect') {
                 this.inputs.setSmoothing(CONFIG.input.menuSmoothing);
-                this.updateStatus('SYSTÈME PRÊT', 100);
+                this.updateStatus(mode === 'kinect' ? 'KINECT PRÊTE' : 'SYSTÈME PRÊT', 100);
+                if (mode === 'kinect') this.engine.header.setNotice('KINECT');
                 this.finishBoot();
             } else {
                 // Sans caméra on reste sur l'écran de boot le temps

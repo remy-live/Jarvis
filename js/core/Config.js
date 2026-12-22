@@ -79,6 +79,33 @@ export const CONFIG = {
         feedbackMaxWidth: 960
     },
 
+    /* --- KINECT ---
+       Le capteur fait le suivi du squelette sur son propre matériel, à
+       30 Hz, sans rien coûter au processeur de la borne. Sur un mini PC où
+       MediaPipe demande un demi-millier de millisecondes par détection,
+       ce n'est pas un confort mais la seule voie praticable.
+
+       Il exige un programme local (voir bridge/) : la Kinect v2 parle en
+       transferts isochrones USB 3.0, que WebUSB ne sait pas faire. Quand
+       le pont ne répond pas, la borne retombe sur la webcam sans rien
+       demander à personne. */
+    kinect: {
+        // 'auto' : on ne cherche le pont que si la page est servie en local.
+        // Sur GitHub Pages il ne peut pas exister — le pont n'écoute que
+        // localhost, et Chrome interroge désormais l'utilisateur avant
+        // qu'un site public l'atteigne. Faire attendre les visiteurs pour
+        // un pont impossible n'aurait aucun sens. true force la recherche,
+        // false l'interdit.
+        enabled: 'auto',
+
+        port: 8181,
+
+        // Temps laissé au pont pour se manifester au démarrage. Au-delà,
+        // on considère qu'il n'y en a pas et on passe à la webcam : mieux
+        // vaut une borne qui démarre qu'une borne qui attend.
+        waitMs: 2500
+    },
+
     /* --- ENTRÉES --- */
     input: {
         // Réactivité du pointage. 0 = très lissé (mou), 1 = brut (nerveux).

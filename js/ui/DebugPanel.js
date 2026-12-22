@@ -528,10 +528,32 @@ export class DebugPanel {
                         }
                     },
                     {
+                        label: 'Source d\'entrée',
+                        get: () => {
+                            const mode = inputs().mode;
+                            if (mode === 'kinect') {
+                                const kinect = inputs().kinect;
+                                const rate = kinect ? `${kinect.messageCount} messages reçus` : '—';
+                                return kinect?.available
+                                    ? `Kinect · pont local · ${rate}`
+                                    : { text: `Kinect · pont MUET · ${rate}`, level: 'bad' };
+                            }
+                            if (mode === 'vision') return 'webcam + MediaPipe';
+                            return { text: 'souris / clavier', level: 'warn' };
+                        }
+                    },
+                    {
                         label: 'Chemin d\'inférence',
-                        get: () => inputs().backend === 'worker'
-                            ? 'worker (hors thread principal)'
-                            : { text: 'thread principal (bloque le rendu)', level: 'warn' }
+                        get: () => {
+                            // En mode Kinect, aucune inférence n'a lieu dans
+                            // le navigateur : afficher « worker » laisserait
+                            // croire le contraire.
+                            if (inputs().mode === 'kinect') return 'aucune — le capteur s\'en charge';
+
+                            return inputs().backend === 'worker'
+                                ? 'worker (hors thread principal)'
+                                : { text: 'thread principal (bloque le rendu)', level: 'warn' };
+                        }
                     }
                 ]
             },
