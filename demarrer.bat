@@ -1,54 +1,118 @@
 @echo off
+setlocal
 rem ============================================================
-rem  JARVIS ARCADE - demarrage complet
+rem  JARVIS ARCADE - arret puis demarrage complet
 rem
-rem  Ouvre le serveur, le pont Kinect, puis le laboratoire.
-rem  Double-clic, ou "demarrer.bat labo" / "demarrer.bat jeu".
+rem  Double-clic, ou :
+rem     demarrer.bat          ouvre le laboratoire
+rem     demarrer.bat jeu      ouvre la borne
+rem     demarrer.bat stop     arrete tout, sans relancer
 rem
-rem  L'ORDRE COMPTE : la borne cherche le pont a son demarrage et
-rem  s'en passe s'il ne repond pas encore. Le pont part donc en
-rem  premier, et la page n'est ouverte qu'apres.
+rem  Il TUE d'abord ce qui tourne deja. Sans cela, un serveur
+rem  oublie garde le port 8000 et le nouveau s'arrete sur
+rem  "EADDRINUSE: address already in use".
+rem
+rem  L'ORDRE COMPTE ensuite : la borne cherche le pont a son
+rem  demarrage et s'en passe s'il ne repond pas encore. Le pont
+rem  part donc en premier, et la page n'est ouverte qu'apres.
 rem ============================================================
 
 cd /d "%~dp0"
 
+set PORT_WEB=8000
+set PORT_PONT=8181
+
 set PAGE=labo.html
 if /i "%~1"=="jeu" set PAGE=
-if /i "%~1"=="labo" set PAGE=labo.html
 
+rem ---------- 1. Tout arreter ----------
 echo.
-echo  [1/3] Mise a jour du depot...
+echo  [1/4] Arret de ce qui tourne deja...
+
+rem Par le titre des fenetres ouvertes par ce script.
+taskkill /f /fi "WINDOWTITLE eq JARVIS - serveur*" >nul 2>&1
+taskkill /f /fi "WINDOWTITLE eq JARVIS - pont Kinect*" >nul 2>&1
+
+rem Par le port, au cas ou la fenetre aurait ete renommee ou le
+rem processus lance a la main. On ne tue QUE ce qui ecoute sur nos
+rem deux ports : un "taskkill /im node.exe" emporterait au passage
+rem tout autre travail en cours sur la machine.
+call :tuer_port %PORT_WEB%
+call :tuer_port %PORT_PONT%
+
+rem Laisse a Windows le temps de liberer les ports.
+timeout /t 2 /nobreak >nul
+
+if /i "%~1"=="stop" (
+    echo.
+    echo  Tout est arrete.
+    echo.
+    timeout /t 3 >nul
+    exit /b 0
+)
+
+rem ---------- 2. Mise a jour ----------
+echo  [2/4] Mise a jour du depot...
 git pull --ff-only
 if errorlevel 1 (
     echo.
-    echo  Mise a jour impossible. Des modifications locales bloquent peut-etre
-    echo  le pull. Le demarrage continue avec la version presente sur le disque.
+    echo  Mise a jour impossible : des modifications locales bloquent
+    echo  peut-etre le pull. Le demarrage continue avec la version
+    echo  presente sur le disque.
     echo.
 )
 
-echo  [2/3] Lancement du pont Kinect...
+rem ---------- 3. Pont puis serveur ----------
+echo  [3/4] Lancement du pont Kinect...
 if exist "bridge\KinectBridge\KinectBridge.csproj" (
     start "JARVIS - pont Kinect" cmd /k "cd /d "%~dp0bridge\KinectBridge" && dotnet run"
 ) else (
     echo  Pont introuvable : dossier bridge\KinectBridge absent.
 )
 
-echo  [3/3] Lancement du serveur...
+echo  [4/4] Lancement du serveur...
 start "JARVIS - serveur" cmd /k "cd /d "%~dp0" && npm start"
 
-rem Le pont compile a son premier lancement : on lui laisse le temps de
-rem repondre avant d'ouvrir la page, sinon la borne demarre sans lui.
+rem ---------- 4. Attendre le pont, puis ouvrir ----------
+rem Le pont se recompile apres un git pull : inutile d'ouvrir la page
+rem avant qu'il reponde, la borne basculerait sur la webcam.
 echo.
-echo  Demarrage en cours, patientez une quinzaine de secondes...
-timeout /t 15 /nobreak >nul
+echo  Attente du pont sur le port %PORT_PONT%...
+set ESSAIS=0
+:attendre
+set /a ESSAIS+=1
+netstat -ano | findstr ":%PORT_PONT%" | findstr LISTENING >nul 2>&1
+if not errorlevel 1 goto pret
+if %ESSAIS% geq 40 goto sans_pont
+timeout /t 2 /nobreak >nul
+goto attendre
 
-start "" "http://localhost:8000/%PAGE%"
+:pret
+echo  Pont pret.
+goto ouvrir
+
+:sans_pont
+echo.
+echo  Le pont n'a pas repondu en 80 secondes. La page s'ouvre quand
+echo  meme : la webcam prendra le relais. Regardez la fenetre
+echo  "JARVIS - pont Kinect" pour savoir ce qui bloque.
+
+:ouvrir
+start "" "http://localhost:%PORT_WEB%/%PAGE%"
 
 echo.
 echo  Pret. Deux fenetres sont ouvertes :
 echo    - JARVIS - pont Kinect : doit afficher "Version du pont : 2"
 echo    - JARVIS - serveur     : doit afficher l'adresse du site
 echo.
-echo  Pour tout arreter : fermez ces deux fenetres.
+echo  Pour tout arreter : demarrer.bat stop
 echo.
 pause
+exit /b 0
+
+rem ------------------------------------------------------------
+:tuer_port
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":%~1" ^| findstr LISTENING') do (
+    taskkill /f /pid %%p >nul 2>&1
+)
+exit /b 0

@@ -252,71 +252,118 @@ const socketsOuverts = { couleur: false, profondeur: false };
 
 const reveils = [];
 
+/**
+ * Abonnement a un flux du pont.
+ *
+ * Deux pieges, tous deux rencontres :
+ *
+ * 1. La relance doublait les sockets. Fermer l'ancien declenchait son
+ *    `onclose`, qui replanifiait une ouverture, pendant qu'on en ouvrait
+ *    une a la main : deux sockets, puis quatre. Le journal affichait
+ *    « flux ouvert » douze fois en trente secondes, chaque socket
+ *    decodant ses propres images, et la page tombait a deux images par
+ *    seconde. Une generation identifie l'abonnement courant ; les
+ *    evenements d'un socket perime sont ignores.
+ *
+ * 2. Le decodage ne suivait pas. `createImageBitmap` est asynchrone : a
+ *    trente images par seconde sur une machine lente, les decodages
+ *    s'empilaient sans fin. On saute desormais les images qui arrivent
+ *    pendant qu'une autre se decode — un diagnostic n'a pas besoin de
+ *    toutes les voir, il a besoin de rester reactif.
+ */
 function brancherFlux(chemin, nom, surBlob) {
-    // IMPÉRATIF : le même nom d'hôte que KinectInput. Le pont écoute sur
-    // « http://localhost:<port>/ », et HttpListener compare l'en-tête Host
-    // au préfixe : une demande à 127.0.0.1 est refusée alors que le port
-    // répond. C'est ce qui faisait croire le pont absent pendant que son
-    // flux de squelette marchait.
+    // IMPERATIF : le meme nom d'hote que KinectInput. Le pont ecoute sur
+    // « http://localhost:<port>/ », et HttpListener compare l'en-tete Host
+    // au prefixe : une demande a 127.0.0.1 est refusee alors que le port
+    // repond.
     const port = CONFIG.kinect?.port || 8181;
     const url = `ws://localhost:${port}${chemin}`;
+
     let socket = null;
     let attente = 1000;
     let prevenu = false;
-    const ouvrir = () => {
-        try { socket = new WebSocket(url); } catch { return; }
-        socket.binaryType = 'blob';
-        socket.onopen = () => {
+    let minuteur = null;
+    let generation = 0;
+    let occupe = false;
+
+    const planifier = (delai) => {
+        clearTimeout(minuteur);
+        minuteur = setTimeout(ouvrir, delai);
+    };
+
+    function ouvrir() {
+        clearTimeout(minuteur);
+        const moi = ++generation;
+
+        // Le precedent est neutralise AVANT d'etre ferme, sinon sa
+        // fermeture replanifie une ouverture de plus.
+        if (socket) {
+            const vieux = socket;
+            socket = null;
+            vieux.onclose = null; vieux.onmessage = null; vieux.onopen = null;
+            try { vieux.close(); } catch { /* deja ferme */ }
+        }
+
+        let prise;
+        try { prise = new WebSocket(url); } catch { planifier(attente); return; }
+        socket = prise;
+        prise.binaryType = 'blob';
+
+        prise.onopen = () => {
+            if (moi !== generation) return;
             socketsOuverts[nom] = true;
             attente = 1000; prevenu = false;
             journal(`flux ${nom} ouvert`);
         };
-        socket.onclose = () => {
+
+        prise.onclose = () => {
+            if (moi !== generation) return;
             socketsOuverts[nom] = false;
-            // Sans pont, réessayer toutes les trois secondes remplit la
-            // console de centaines d'échecs et cache tout le reste.
             attente = Math.min(attente * 2, 30000);
             if (!prevenu) {
                 prevenu = true;
-                journal(`flux ${nom} indisponible : tentatives espacées`);
+                journal(`flux ${nom} indisponible : tentatives espacees`);
             }
-            setTimeout(ouvrir, attente);
+            planifier(attente);
         };
-        socket.onerror = () => {};
-        socket.onmessage = (event) => {
-            if (typeof event.data === 'string') return;  // pont périmé
+
+        prise.onerror = () => {};
+
+        prise.onmessage = (event) => {
+            if (moi !== generation) return;
+            if (typeof event.data === 'string') return;   // pont perime
             compte[nom]++;
             octets[nom] = event.data.size;
-            surBlob(event.data);
+            if (occupe) return;                           // image sautee
+            occupe = true;
+            Promise.resolve(surBlob(event.data)).finally(() => { occupe = false; });
         };
-    };
+    }
+
     ouvrir();
-    // Un pont lancé APRÈS la page attendait jusqu'à trente secondes avant
-    // d'être vu : l'espacement protège la console, il ne doit pas retarder
+
+    // Un pont lance APRES la page attendait jusqu'a trente secondes avant
+    // d'etre vu : l'espacement protege la console, il ne doit pas retarder
     // une reprise qu'on demande explicitement.
     reveils.push(() => {
         attente = 1000; prevenu = false;
-        if (!socketsOuverts[nom]) { try { socket?.close(); } catch { /* déjà fermé */ } ouvrir(); }
+        if (!socketsOuverts[nom]) ouvrir();
     });
 }
 
-brancherFlux('/color', 'couleur', (blob) => {
-    createImageBitmap(blob).then((bitmap) => {
-        imageCouleur?.close?.();
-        imageCouleur = bitmap;
-    }).catch(() => {});
-});
+brancherFlux('/color', 'couleur', (blob) => createImageBitmap(blob).then((bitmap) => {
+    imageCouleur?.close?.();
+    imageCouleur = bitmap;
+}).catch(() => {}));
 
-brancherFlux('/depth', 'profondeur', (blob) => {
-    createImageBitmap(blob).then((bitmap) => {
-        const c = $('profondeur');
-        ctxP.save();
-        if (miroir) { ctxP.translate(c.width, 0); ctxP.scale(-1, 1); }
-        ctxP.drawImage(bitmap, 0, 0, c.width, c.height);
-        ctxP.restore();
-        bitmap.close();
-    }).catch(() => {});
-});
+brancherFlux('/depth', 'profondeur', (blob) => createImageBitmap(blob).then((bitmap) => {
+    const c = $('profondeur');
+    ctxP.save();
+    if (miroir) { ctxP.translate(c.width, 0); ctxP.scale(-1, 1); }
+    ctxP.drawImage(bitmap, 0, 0, c.width, c.height);
+    ctxP.restore();
+    bitmap.close();
+}).catch(() => {}));
 
 setInterval(() => {
     debit = { couleur: compte.couleur, profondeur: compte.profondeur };

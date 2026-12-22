@@ -154,6 +154,41 @@ if (pire.max > limite) {
 const plusProche = pire.max;
 console.log(`✓ poignets de la main et du squelette confondus (${plusProche.toFixed(0)} px)`);
 
+// --- 2 ter. Relancer ne doit pas multiplier les abonnements ---
+// Fermer un socket déclenchait son onclose, qui replanifiait une ouverture
+// pendant qu'on en ouvrait une à la main : deux sockets, puis quatre. Sur
+// la borne, le journal affichait « flux ouvert » douze fois en trente
+// secondes et la page tombait à deux images par seconde, chaque socket
+// décodant ses propres images.
+const avantRelances = await page.evaluate(() =>
+    (document.getElementById('journal').textContent.match(/flux \w+ ouvert/g) || []).length);
+
+for (let i = 0; i < 3; i++) {
+    await page.click('#relancer');
+    await page.waitForTimeout(2500);
+}
+await page.waitForTimeout(3000);
+
+const apresRelances = await page.evaluate(() =>
+    (document.getElementById('journal').textContent.match(/flux \w+ ouvert/g) || []).length);
+
+// Trois relances, deux flux : six réouvertures au plus. Au-delà, les
+// abonnements se dupliquent.
+const ouvertures = apresRelances - avantRelances;
+if (ouvertures > 6) {
+    throw new Error(`${ouvertures} réouvertures pour trois relances : `
+        + 'les abonnements se multiplient');
+}
+console.log(`✓ trois relances donnent ${ouvertures} réouvertures, pas une cascade`);
+
+const fps = await page.evaluate(() => {
+    const t = [...document.querySelectorAll('#t-source tr')]
+        .find((tr) => tr.cells[0].textContent.trim() === 'images/s');
+    return parseFloat(t?.cells[1].textContent || '0');
+});
+if (fps < 20) throw new Error(`la page ne tient que ${fps} images/s après les relances`);
+console.log(`✓ la page tient ${fps} images/s après les relances`);
+
 // --- 3. La profondeur est bien dessinée, pas seulement reçue ---
 const profondeurDessinee = await page.evaluate(() => {
     const c = document.getElementById('profondeur');
