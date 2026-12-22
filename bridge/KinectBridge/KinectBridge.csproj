@@ -61,12 +61,30 @@
     tourne, simplement sans visage.
   -->
   <PropertyGroup>
-    <KinectFaceDll>$(KinectAssemblies)Microsoft.Kinect.Face.dll</KinectFaceDll>
+    <!--
+      L'assemblage managé ne se trouve pas au même endroit selon
+      l'installation : il se référence depuis l'onglet « Extensions » de
+      Visual Studio, ce qui ne dit rien de son chemin réel. Constaté absent
+      de Assemblies\ sur une installation pourtant complète — on sonde donc
+      les emplacements connus au lieu d'en supposer un.
+    -->
+    <KinectFaceDll Condition="Exists('$(KinectAssemblies)Microsoft.Kinect.Face.dll')">$(KinectAssemblies)Microsoft.Kinect.Face.dll</KinectFaceDll>
+    <KinectFaceDll Condition="'$(KinectFaceDll)' == '' And Exists('$(KINECTSDK20_DIR)Redist\Face\x64\Microsoft.Kinect.Face.dll')">$(KINECTSDK20_DIR)Redist\Face\x64\Microsoft.Kinect.Face.dll</KinectFaceDll>
+    <KinectFaceDll Condition="'$(KinectFaceDll)' == '' And Exists('$(KINECTSDK20_DIR)Assemblies\x64\Microsoft.Kinect.Face.dll')">$(KINECTSDK20_DIR)Assemblies\x64\Microsoft.Kinect.Face.dll</KinectFaceDll>
+
+    <!-- Dernier recours : le paquet NuGet officiel, en 2.0.1410.19000,
+         soit exactement la version du NuiDatabase livré par le SDK. Il
+         permet de construire sans Visual Studio. -->
+    <KinectFaceFromNuGet Condition="'$(KinectFaceDll)' == ''">true</KinectFaceFromNuGet>
+
     <KinectNuiDatabase>$(KINECTSDK20_DIR)Redist\Face\x64\NuiDatabase</KinectNuiDatabase>
   </PropertyGroup>
 
   <Choose>
-    <When Condition="Exists('$(KinectFaceDll)') And Exists('$(KinectNuiDatabase)')">
+    <!-- Le NuiDatabase du SDK est requis dans les deux cas : la doc précise
+         que les API de visage le chargent depuis le dossier qui contient
+         Microsoft.Kinect.Face.dll, c'est-à-dire celui de l'exécutable. -->
+    <When Condition="'$(KinectFaceDll)' != '' And Exists('$(KinectNuiDatabase)')">
       <PropertyGroup>
         <DefineConstants>$(DefineConstants);KINECT_FACE</DefineConstants>
       </PropertyGroup>
@@ -75,15 +93,18 @@
           <HintPath>$(KinectFaceDll)</HintPath>
           <Private>true</Private>
         </Reference>
-
-        <!-- Le moteur de visage charge cette base native depuis le dossier
-             de l'exécutable, et nulle part ailleurs. -->
-        <None Include="$(KinectNuiDatabase)\**\*">
-          <Link>NuiDatabase\%(RecursiveDir)%(Filename)%(Extension)</Link>
-          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </None>
       </ItemGroup>
     </When>
+
+    <When Condition="'$(KinectFaceFromNuGet)' == 'true' And Exists('$(KinectNuiDatabase)')">
+      <PropertyGroup>
+        <DefineConstants>$(DefineConstants);KINECT_FACE</DefineConstants>
+      </PropertyGroup>
+      <ItemGroup>
+        <PackageReference Include="Microsoft.Kinect.Face.x64" Version="2.0.1410.19000" />
+      </ItemGroup>
+    </When>
+
     <Otherwise>
       <ItemGroup>
         <Compile Remove="Face.cs" />
@@ -91,13 +112,22 @@
     </Otherwise>
   </Choose>
 
+  <ItemGroup Condition="Exists('$(KinectNuiDatabase)')">
+    <None Include="$(KinectNuiDatabase)\**\*">
+      <Link>NuiDatabase\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
   <!-- Message lisible si le SDK n'est pas là, plutôt qu'une erreur de
        référence introuvable à déchiffrer. -->
   <Target Name="VerifierSdkKinect" BeforeTargets="BeforeBuild">
-    <Message Condition="!Exists('$(KinectFaceDll)')" Importance="high"
-             Text="Trame visage désactivée : $(KinectFaceDll) introuvable." />
-    <Message Condition="Exists('$(KinectFaceDll)') And !Exists('$(KinectNuiDatabase)')" Importance="high"
-             Text="Trame visage désactivée : dossier NuiDatabase introuvable sous $(KinectNuiDatabase)." />
+    <Message Condition="'$(KinectFaceDll)' != ''" Importance="high"
+             Text="Trame visage : assemblage trouvé à $(KinectFaceDll)" />
+    <Message Condition="'$(KinectFaceFromNuGet)' == 'true'" Importance="high"
+             Text="Trame visage : assemblage absent du SDK, repli sur le paquet NuGet Microsoft.Kinect.Face.x64." />
+    <Message Condition="!Exists('$(KinectNuiDatabase)')" Importance="high"
+             Text="Trame visage DÉSACTIVÉE : dossier NuiDatabase introuvable sous $(KinectNuiDatabase)." />
     <Error Condition="!Exists('$(KinectAssemblies)Microsoft.Kinect.dll')"
            Text="Microsoft.Kinect.dll introuvable sous $(KinectAssemblies). Installez le Kinect for Windows SDK 2.0." />
   </Target>
