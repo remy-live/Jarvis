@@ -52,9 +52,52 @@
     </PackageReference>
   </ItemGroup>
 
+  <!--
+    TRAME VISAGE, facultative.
+
+    Elle exige un deuxième assemblage ET un dossier natif NuiDatabase copié
+    auprès de l'exécutable. Plutôt que de faire échouer tout le pont quand
+    ils manquent, on ne compile Face.cs que s'ils sont là : sans eux le pont
+    tourne, simplement sans visage.
+  -->
+  <PropertyGroup>
+    <KinectFaceDll>$(KinectAssemblies)Microsoft.Kinect.Face.dll</KinectFaceDll>
+    <KinectNuiDatabase>$(KINECTSDK20_DIR)Redist\Face\x64\NuiDatabase</KinectNuiDatabase>
+  </PropertyGroup>
+
+  <Choose>
+    <When Condition="Exists('$(KinectFaceDll)') And Exists('$(KinectNuiDatabase)')">
+      <PropertyGroup>
+        <DefineConstants>$(DefineConstants);KINECT_FACE</DefineConstants>
+      </PropertyGroup>
+      <ItemGroup>
+        <Reference Include="Microsoft.Kinect.Face">
+          <HintPath>$(KinectFaceDll)</HintPath>
+          <Private>true</Private>
+        </Reference>
+
+        <!-- Le moteur de visage charge cette base native depuis le dossier
+             de l'exécutable, et nulle part ailleurs. -->
+        <None Include="$(KinectNuiDatabase)\**\*">
+          <Link>NuiDatabase\%(RecursiveDir)%(Filename)%(Extension)</Link>
+          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
+      </ItemGroup>
+    </When>
+    <Otherwise>
+      <ItemGroup>
+        <Compile Remove="Face.cs" />
+      </ItemGroup>
+    </Otherwise>
+  </Choose>
+
   <!-- Message lisible si le SDK n'est pas là, plutôt qu'une erreur de
        référence introuvable à déchiffrer. -->
   <Target Name="VerifierSdkKinect" BeforeTargets="BeforeBuild">
+    <Message Condition="!Exists('$(KinectFaceDll)')" Importance="high"
+             Text="Trame visage désactivée : $(KinectFaceDll) introuvable." />
+    <Message Condition="Exists('$(KinectFaceDll)') And !Exists('$(KinectNuiDatabase)')" Importance="high"
+             Text="Trame visage désactivée : dossier NuiDatabase introuvable sous $(KinectNuiDatabase)." />
     <Error Condition="!Exists('$(KinectAssemblies)Microsoft.Kinect.dll')"
            Text="Microsoft.Kinect.dll introuvable sous $(KinectAssemblies). Installez le Kinect for Windows SDK 2.0." />
   </Target>

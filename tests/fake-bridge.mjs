@@ -82,6 +82,37 @@ function skeleton(time) {
     return out;
 }
 
+/**
+ * Visage de synthèse, au format de la trame Face du SDK : cinq points et
+ * des verdicts à trois valeurs. Les expressions défilent pour que le côté
+ * web soit éprouvé dans chaque état.
+ */
+function face(time) {
+    const tete = { x: 0.5, y: 0.17 };
+    const ecart = 0.035;
+    const phase = Math.floor(time) % 4;
+
+    // Même inversion que le squelette, pour imiter le capteur
+    const nx = (x) => 1 - x;
+
+    return {
+        mouthOpen: phase === 1 ? 'yes' : 'no',
+        mouthMoved: phase === 1 ? 'yes' : 'no',
+        leftEyeClosed: phase === 2 ? 'yes' : 'no',
+        rightEyeClosed: phase === 2 ? 'maybe' : 'no',
+        happy: phase === 3 ? 'yes' : 'no',
+        lookingAway: 'no',
+        points: {
+            eyeLeft: { nx: Number(nx(tete.x + ecart).toFixed(4)), ny: tete.y - 0.012 },
+            eyeRight: { nx: Number(nx(tete.x - ecart).toFixed(4)), ny: tete.y - 0.012 },
+            nose: { nx: Number(nx(tete.x).toFixed(4)), ny: tete.y + 0.012 },
+            mouthCornerLeft: { nx: Number(nx(tete.x + ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 },
+            mouthCornerRight: { nx: Number(nx(tete.x - ecart * 0.7).toFixed(4)), ny: tete.y + 0.045 }
+        },
+        box: { nx: nx(tete.x + 0.05), ny: tete.y - 0.06, nw: 0.1, nh: 0.13 }
+    };
+}
+
 function frame(time) {
     return JSON.stringify({
         t: Date.now(),
@@ -89,7 +120,10 @@ function frame(time) {
             id: '72057594037927936',
             handLeft: 'open',
             // Une seconde sur deux : de quoi vérifier l'hystérésis en aval.
+            handLeftConfidence: 'low',
             handRight: Math.floor(time) % 2 === 0 ? 'closed' : 'open',
+            handRightConfidence: Math.floor(time) % 4 === 0 ? 'high' : 'low',
+            face: face(time),
             joints: skeleton(time)
         }]
     });

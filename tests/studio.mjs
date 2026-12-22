@@ -91,13 +91,34 @@ try {
     if (!corps['Articulations'].startsWith('25')) throw new Error(`articulations : ${corps['Articulations']}`);
     console.log(`✓ corps décrit (${corps['Articulations']}, à ${corps['Distance']})`);
 
-    const mains = await page.$$eval('#t-mains tr', (rows) => rows.map(
-        (row) => row.querySelectorAll('td')[1].textContent
+    const mains = await page.$$eval('#t-mains tr', (rows) => Object.fromEntries(
+        rows.map((row) => {
+            const cells = row.querySelectorAll('td');
+            return [cells[0].textContent, cells[1].textContent];
+        })
     ));
-    if (!mains.some((m) => m === 'open' || m === 'closed')) {
-        throw new Error(`aucun état de main exploitable : ${mains.join(', ')}`);
+
+    for (const cote of ['Main gauche', 'Main droite']) {
+        const valeur = mains[cote] || '';
+        if (!/open|closed|lasso/.test(valeur)) {
+            throw new Error(`${cote} inexploitable : « ${valeur} »`);
+        }
+        // La confiance doit accompagner l'état, pas le remplacer
+        if (!/confiance (high|low)/.test(valeur)) {
+            throw new Error(`${cote} sans confiance : « ${valeur} »`);
+        }
     }
-    console.log(`✓ états de main lus (${mains.slice(0, 2).join(' / ')})`);
+    console.log(`✓ mains : ${mains['Main gauche']} · ${mains['Main droite']}`);
+
+    if (mains['Visage détecté'] !== 'oui') throw new Error('visage non détecté');
+    const expressions = ['Bouche ouverte', 'Œil gauche fermé', 'Œil droit fermé',
+                         'Sourire', 'Regard détourné'];
+    for (const nom of expressions) {
+        if (!/^(yes|no|maybe|unknown)$/.test(mains[nom] || '')) {
+            throw new Error(`${nom} : « ${mains[nom]} »`);
+        }
+    }
+    console.log(`✓ visage : ${expressions.map((n) => `${n.split(' ')[0]}=${mains[n]}`).join(' ')}`);
 
     const joints = await page.$$eval('#t-joints tr', (rows) => rows.length);
     if (joints < 9) throw new Error(`${joints} articulations clés`);

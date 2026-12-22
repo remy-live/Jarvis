@@ -29,6 +29,12 @@ import { CONFIG } from '../core/Config.js';
 const POSE_POINTS = 33;
 const HAND_POINTS = 21;
 
+/* Le maillage facial de MediaPipe compte 468 points ; la Kinect en donne
+   cinq. On ne remplit donc que les indices dont les jeux se servent — les
+   mêmes que ceux fabriqués pour le clavier dans FallbackInput, ce qui prouve
+   au passage que ce sous-ensemble suffit. */
+const FACE_POINTS = 468;
+
 /**
  * Articulation Kinect → indice MediaPipe.
  *
@@ -81,7 +87,8 @@ export class KinectInput {
         // ferait travailler le ramasse-miettes pour rien.
         this._buffers = [0, 1].map(() => ({
             pose: makePoints(POSE_POINTS),
-            hand: makePoints(HAND_POINTS)
+            hand: makePoints(HAND_POINTS),
+            face: makePoints(FACE_POINTS)
         }));
 
         this._retryTimer = null;
@@ -227,14 +234,19 @@ export class KinectInput {
         const right = this._handOf(joints, 'Right', body.handRight);
         const hand = pickHigher(left, right);
 
+        const visage = this._faceOf(body, buffer);
+
         if (!hand) {
-            // Squelette vu, mains hors champ : la pose reste exploitable,
-            // le pointage non.
+            // Squelette vu, mains hors champ : la pose et le visage restent
+            // exploitables, le pointage non.
             return {
                 active: true,
                 screenX: 0.5, screenY: 0.5,
-                pinch: false, mouthOpen: false,
-                pose, face: null, hand: null
+                pinch: false,
+                mouthOpen: visage?.mouthOpen ?? false,
+                pose,
+                face: visage?.points ?? null,
+                hand: null
             };
         }
 
@@ -265,11 +277,100 @@ export class KinectInput {
             palmScreenX: 1 - hand.palm.x,
             palmScreenY: hand.palm.y,
             pinch: hand.closed,
-            mouthOpen: false,           // sans trame « visage », rien à dire
+            mouthOpen: visage?.mouthOpen ?? false,
             pose,
-            face: null,
+
+            // null tant que le pont n'envoie pas la trame visage : un objet
+            // vide ferait croire aux jeux qu'un visage est suivi.
+            face: visage?.points ?? null,
             hand: synth
         };
+    }
+
+    /**
+     * Reconstitue les quelques points de visage dont les jeux se servent.
+     *
+     * La Kinect livre cinq points — deux yeux, le nez, deux coins de bouche
+     * — et des verdicts d'expression (oui / non / peut-être). On en déduit
+     * les indices MediaPipe attendus, comme FallbackInput le fait depuis le
+     * clavier : le repère local est bâti sur l'axe des yeux, de sorte que
+     * front, menton et bouche basculent ensemble quand la tête penche.
+     *
+     * Ce n'est pas un maillage : de quoi lire une grimace, pas de quoi
+     * plaquer un masque. Noisettes restera donc hors d'atteinte.
+     *
+     * @returns {{points: Array, mouthOpen: boolean}|null}
+     */
+    _faceOf(body, buffer) {
+        const face = body.face;
+        const eyeLeft = face?.points?.eyeLeft;
+        const eyeRight = face?.points?.eyeRight;
+        const nose = face?.points?.nose;
+        if (!eyeLeft || !eyeRight || !nose) return null;
+
+        const points = buffer.face;
+        for (const point of points) point.visibility = 0;
+
+        // Repère local : origine au nez, axe X le long des yeux. Sa longueur
+        // donne l'échelle du visage, ce qui évite toute constante en pixels.
+        const lx = this._nx(eyeLeft) - this._nx(eyeRight);
+        const ly = eyeLeft.ny - eyeRight.ny;
+        const span = Math.hypot(lx, ly) || 0.06;
+        const cos = lx / span;
+        const sin = ly / span;
+
+        const cx = this._nx(nose);
+        const cy = nose.ny;
+
+        // (u, v) exprimés en largeurs d'yeux, puis tournés selon l'axe
+        const place = (index, u, v) => {
+            const point = points[index];
+            point.x = cx + (u * cos - v * sin) * span;
+            point.y = cy + (u * sin + v * cos) * span;
+            point.visibility = 1;
+        };
+
+        const dit = (clef) => face[clef] === 'yes' || face[clef] === 'maybe';
+
+        place(1, 0, 0);          // bout du nez
+        place(10, 0, -2.0);      // haut du front
+        place(152, 0, 2.0);      // menton
+
+        // Yeux : la Kinect nomme « gauche » l'œil gauche de la personne,
+        // comme MediaPipe, donc 386/374 lui reviennent et 159/145 à l'autre.
+        const gapLeft = dit('leftEyeClosed') ? 0.04 : 0.3;
+        const gapRight = dit('rightEyeClosed') ? 0.04 : 0.3;
+        place(386, 1, -0.55 - gapLeft / 2);
+        place(374, 1, -0.55 + gapLeft / 2);
+        place(159, -1, -0.55 - gapRight / 2);
+        place(145, -1, -0.55 + gapRight / 2);
+
+        // Sourcils, qu'aucun capteur ne mesure ici : posés au-dessus des
+        // yeux pour que les jeux qui les lisent trouvent une valeur plausible.
+        place(105, -1, -1.05);
+        place(334, 1, -1.05);
+
+        // Bouche : les coins viennent du capteur quand il les donne, sinon
+        // d'un écartement déduit du sourire.
+        const cornerLeft = face.points.mouthCornerLeft;
+        const cornerRight = face.points.mouthCornerRight;
+        const happy = dit('happy');
+
+        if (cornerLeft && cornerRight) {
+            setPoint(points, 291, this._nx(cornerLeft), cornerLeft.ny);
+            setPoint(points, 61, this._nx(cornerRight), cornerRight.ny);
+        } else {
+            const width = happy ? 1.05 : 0.8;
+            place(291, width, 0.85);
+            place(61, -width, 0.85);
+        }
+
+        const mouthOpen = dit('mouthOpen');
+        const gap = mouthOpen ? 0.9 : 0.06;
+        place(13, 0, 0.85 - gap / 2);
+        place(14, 0, 0.85 + gap / 2);
+
+        return { points, mouthOpen };
     }
 
     /** Abscisse d'une articulation, inversée ou non selon le réglage. */
@@ -292,6 +393,11 @@ export class KinectInput {
             palm: palmPoint,
             tip: point(tip, palmPoint),
             wrist: point(wrist, palmPoint),
+
+            // L'état est retenu quelle que soit la confiance annoncée. Le
+            // pont la filtrait, et comme la Kinect ne l'annonce haute que
+            // dans de bonnes conditions, la main ne se fermait presque
+            // jamais. L'hystérésis en aval absorbe le tremblement.
             closed: state === 'closed'
         };
     }

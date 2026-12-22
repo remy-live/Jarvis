@@ -86,10 +86,42 @@ try {
     if (!joueur.aMain) throw new Error('main absente');
     console.log('✓ pose et main présentes');
 
-    // La trame « corps » de la Kinect ne porte aucun visage : un objet
-    // visage ici ferait croire aux jeux qu'un visage est suivi.
-    if (joueur.aVisage) throw new Error('un visage est annoncé alors que le pont n\'en envoie pas');
-    console.log('✓ aucun visage annoncé, comme attendu');
+    if (!joueur.aVisage) throw new Error('visage absent alors que le pont en envoie un');
+    console.log('✓ visage présent');
+
+    // --- Le visage tombe aux bons indices MediaPipe ---
+    const visage = await page.evaluate(() => {
+        const raw = window.jarvis.inputs.players[0].face.raw;
+        const lire = (i) => ({ x: raw[i].x, y: raw[i].y, v: raw[i].visibility });
+        return {
+            nez: lire(1), front: lire(10), menton: lire(152),
+            oeilG: [lire(386), lire(374)], oeilD: [lire(159), lire(145)],
+            bouche: [lire(13), lire(14)], coins: [lire(61), lire(291)]
+        };
+    });
+
+    if (!(visage.front.y < visage.nez.y && visage.nez.y < visage.menton.y)) {
+        throw new Error('front / nez / menton ne sont pas empilés dans cet ordre');
+    }
+    if (!(visage.coins[0].x < visage.coins[1].x)) {
+        throw new Error('les coins de bouche sont croisés');
+    }
+    for (const [nom, paire] of [['œil gauche', visage.oeilG], ['œil droit', visage.oeilD],
+                                ['bouche', visage.bouche]]) {
+        if (paire.some((p) => !p.v)) throw new Error(`${nom} non renseigné`);
+        if (!(paire[0].y < paire[1].y)) throw new Error(`${nom} : paupières inversées`);
+    }
+    console.log('✓ visage cohérent (front < nez < menton, paupières et bouche ordonnées)');
+
+    // --- Les expressions arrivent jusqu'au contrat joueur ---
+    const bouches = [];
+    for (let i = 0; i < 18; i++) {
+        bouches.push(await page.evaluate(() => window.jarvis.inputs.players[0].face?.mouthOpen));
+        await page.waitForTimeout(250);
+    }
+    if (!bouches.includes(true)) throw new Error('la bouche ne s\'ouvre jamais');
+    if (!bouches.includes(false)) throw new Error('la bouche ne se ferme jamais');
+    console.log(`✓ bouche suivie (${bouches.filter(Boolean).length} ouverte / ${bouches.length} relevés)`);
 
     // --- Le pointeur est du bon côté ---
     // La main droite de la personne tourne autour de nx ≈ 0.33, donc à

@@ -132,7 +132,7 @@
         <table id="t-corps"></table>
     </section>
     <section>
-        <h2>MAINS</h2>
+        <h2>MAINS &amp; VISAGE</h2>
         <table id="t-mains"></table>
     </section>
     <section>
@@ -339,6 +339,32 @@ function dessiner() {
             ctxC.fillStyle = teinte;
             ctxC.fillText(lettre, p.x, p.y);
         }
+
+        // Visage : les cinq points du capteur, et sa boîte
+        const visage = body.face;
+        if (visage) {
+            ctxC.fillStyle = '#7ec98f';
+            for (const point of Object.values(visage.points || {})) {
+                const p = placer(point, couleur);
+                if (!p) continue;
+                ctxC.beginPath();
+                ctxC.arc(p.x, p.y, 3, 0, Math.PI * 2);
+                ctxC.fill();
+            }
+
+            if (visage.box) {
+                const coin = placer({ nx: visage.box.nx, ny: visage.box.ny }, couleur);
+                if (coin) {
+                    ctxC.strokeStyle = 'rgba(126, 201, 143, 0.6)';
+                    ctxC.lineWidth = 1.5;
+                    // Le miroir renverse le sens de la largeur
+                    const largeur = visage.box.nw * couleur.width;
+                    ctxC.strokeRect(
+                        miroir ? coin.x - largeur : coin.x, coin.y,
+                        largeur, visage.box.nh * couleur.height);
+                }
+            }
+        }
     }
 
     requestAnimationFrame(dessiner);
@@ -433,12 +459,26 @@ function rafraichir() {
         ['Cadrage', ...cadrage(body)]
     ]);
 
+    const f = body?.face;
+    const verdict = (clef) => {
+        if (!f) return ['—', ''];
+        const v = f[clef] || 'unknown';
+        return [v, v === 'yes' ? '' : v === 'unknown' ? 'warn' : ''];
+    };
+
     remplir(document.getElementById('t-mains'), [
-        ['Main gauche', body?.handLeft || '—',
-         body?.handLeft === 'unknown' ? 'warn' : ''],
-        ['Main droite', body?.handRight || '—',
-         body?.handRight === 'unknown' ? 'warn' : ''],
-        ['Visage', 'non fourni par la trame corps', 'warn']
+        // La confiance est affichée à côté de l'état, sans le remplacer : le
+        // pont la filtrait, et la main ne se fermait alors presque jamais.
+        ['Main gauche', `${body?.handLeft || '—'} (confiance ${body?.handLeftConfidence || '?'})`,
+         body?.handLeft === 'notTracked' ? 'warn' : ''],
+        ['Main droite', `${body?.handRight || '—'} (confiance ${body?.handRightConfidence || '?'})`,
+         body?.handRight === 'notTracked' ? 'warn' : ''],
+        ['Visage détecté', f ? 'oui' : 'non — trame visage absente du pont', f ? '' : 'warn'],
+        ['Bouche ouverte', ...verdict('mouthOpen')],
+        ['Œil gauche fermé', ...verdict('leftEyeClosed')],
+        ['Œil droit fermé', ...verdict('rightEyeClosed')],
+        ['Sourire', ...verdict('happy')],
+        ['Regard détourné', ...verdict('lookingAway')]
     ]);
 
     const j = body?.joints || {};

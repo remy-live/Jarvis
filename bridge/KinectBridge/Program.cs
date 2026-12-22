@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Kinect;
@@ -34,8 +35,8 @@ namespace KinectBridge
     internal static class Program
     {
         /// <summary>Définition de la caméra couleur de la Kinect v2, invariable.</summary>
-        private const float ColorWidth = 1920f;
-        private const float ColorHeight = 1080f;
+        internal const float ColorWidth = 1920f;
+        internal const float ColorHeight = 1080f;
 
         private const int DefaultPort = 8181;
 
@@ -53,6 +54,10 @@ namespace KinectBridge
         private static ushort[] _depthData;
         private static int _colorWidth, _colorHeight, _depthWidth, _depthHeight;
         private static int _colorSubscribers, _depthSubscribers;
+
+#if KINECT_FACE
+        private static FaceTracker _faces;
+#endif
 
         /// <summary>Plage de profondeur retenue, en millimètres.</summary>
         private const ushort DepthNear = 500;
@@ -155,6 +160,7 @@ namespace KinectBridge
 
             OpenColor();
             OpenDepth();
+            OpenFaces();
 
             _sensor.Open();
 
@@ -227,6 +233,34 @@ namespace KinectBridge
             };
         }
 
+        /// <summary>
+        /// Démarre le suivi de visage s'il est disponible.
+        ///
+        /// Isolée et sans insertion en ligne : les types de l'assemblage Face
+        /// ne sont alors résolus qu'à l'appel, donc à l'intérieur du try. Un
+        /// SDK Face absent laisse le pont tourner sans visage au lieu de
+        /// l'empêcher de démarrer.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void OpenFaces()
+        {
+#if KINECT_FACE
+            try
+            {
+                _faces = new FaceTracker(_sensor, _sensor.BodyFrameSource.BodyCount);
+                Console.WriteLine("Trame visage active (expressions et 5 points).");
+            }
+            catch (Exception error)
+            {
+                _faces = null;
+                Console.WriteLine("Trame visage indisponible : " + error.Message);
+                Console.WriteLine("  Le dossier NuiDatabase doit se trouver à côté de l'exécutable.");
+            }
+#else
+            Console.WriteLine("Trame visage absente de cette compilation (SDK Face introuvable au build).");
+#endif
+        }
+
         private static void OnFrameArrived(object sender, BodyFrameArrivedEventArgs e)
         {
             using (BodyFrame frame = e.FrameReference.AcquireFrame())
@@ -235,6 +269,12 @@ namespace KinectBridge
 
                 if (_bodies == null) _bodies = new Body[frame.BodyCount];
                 frame.GetAndRefreshBodyData(_bodies);
+
+#if KINECT_FACE
+                // À refaire à chaque trame : sans cela les sources gardent
+                // l'identifiant d'un corps parti et ne rendent plus rien.
+                if (_faces != null) _faces.Follow(_bodies);
+#endif
 
                 _snapshot = Serialize(_bodies);
                 Interlocked.Increment(ref _frameCount);
@@ -258,16 +298,24 @@ namespace KinectBridge
             json.Append("{\"t\":").Append(Stamp()).Append(",\"bodies\":[");
 
             bool firstBody = true;
-            foreach (Body body in bodies)
+            for (int index = 0; index < bodies.Length; index++)
             {
+                Body body = bodies[index];
                 if (body == null || !body.IsTracked) continue;
 
                 if (!firstBody) json.Append(',');
                 firstBody = false;
 
                 json.Append("{\"id\":\"").Append(body.TrackingId.ToString(CultureInfo.InvariantCulture)).Append('"');
-                json.Append(",\"handLeft\":\"").Append(HandText(body.HandLeftState, body.HandLeftConfidence)).Append('"');
-                json.Append(",\"handRight\":\"").Append(HandText(body.HandRightState, body.HandRightConfidence)).Append('"');
+                json.Append(",\"handLeft\":\"").Append(HandText(body.HandLeftState)).Append('"');
+                json.Append(",\"handLeftConfidence\":\"").Append(ConfidenceText(body.HandLeftConfidence)).Append('"');
+                json.Append(",\"handRight\":\"").Append(HandText(body.HandRightState)).Append('"');
+                json.Append(",\"handRightConfidence\":\"").Append(ConfidenceText(body.HandRightConfidence)).Append('"');
+#if KINECT_FACE
+                string face = (_faces != null) ? _faces.JsonFor(index) : null;
+                if (face != null) json.Append(",\"face\":").Append(face);
+#endif
+
                 json.Append(",\"joints\":{");
 
                 bool firstJoint = true;
@@ -316,21 +364,32 @@ namespace KinectBridge
         }
 
         /// <summary>
-        /// Un état de main dont la Kinect n'est pas sûre vaut mieux ignoré
-        /// qu'accepté : côté jeu, une main qui se ferme toute seule est pire
-        /// qu'une main qui ne se ferme pas.
+        /// État de main et confiance, rapportés séparément.
+        ///
+        /// Le pont les taisait tous deux quand la confiance n'était pas
+        /// « haute ». Mauvaise idée : la Kinect ne l'annonce haute que dans
+        /// de bonnes conditions, de sorte qu'une main ne se fermait presque
+        /// jamais. Vouloir éviter une main qui se ferme seule avait produit
+        /// une main qui ne se ferme pas, ce qui est plus gênant.
+        ///
+        /// Décider appartient au côté web, qui dispose déjà d'une hystérésis
+        /// pour absorber le tremblement. Le pont rapporte, il n'arbitre pas.
         /// </summary>
-        private static string HandText(HandState state, TrackingConfidence confidence)
+        private static string HandText(HandState state)
         {
-            if (confidence != TrackingConfidence.High) return "unknown";
-
             switch (state)
             {
                 case HandState.Open: return "open";
                 case HandState.Closed: return "closed";
                 case HandState.Lasso: return "lasso";
+                case HandState.NotTracked: return "notTracked";
                 default: return "unknown";
             }
+        }
+
+        private static string ConfidenceText(TrackingConfidence confidence)
+        {
+            return confidence == TrackingConfidence.High ? "high" : "low";
         }
 
         /// <summary>SpineBase → spineBase, pour suivre l'usage du côté web.</summary>
