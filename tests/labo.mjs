@@ -1,0 +1,176 @@
+/**
+ * LABORATOIRE — la zone de test unifiée
+ *
+ * Une page de diagnostic qui ment est pire que pas de page du tout : elle
+ * fait prendre un défaut pour un réglage. Ce test vérifie donc que ses
+ * chiffres viennent bien de la source, et non d'un affichage par défaut.
+ *
+ * Exige le faux pont (node tests/fake-bridge.mjs 8181).
+ */
+async function loadPlaywright() {
+    for (const spec of [process.env.PLAYWRIGHT_PATH, 'playwright',
+                        '/opt/node-tools/node_modules/playwright/index.js']) {
+        if (!spec) continue;
+        try { return (await import(spec)).default ?? (await import(spec)); } catch { /* suivant */ }
+    }
+    throw new Error('playwright introuvable');
+}
+
+const { chromium } = await loadPlaywright();
+const BASE = process.env.BASE_URL || 'http://localhost:8123';
+
+const navigateur = await chromium.launch({
+    args: ['--no-sandbox', '--use-fake-ui-for-media-stream',
+           '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']
+});
+const page = await navigateur.newPage({ viewport: { width: 1500, height: 1000 } });
+
+const incidents = [];
+page.on('pageerror', (e) => incidents.push(`exception : ${e}`));
+page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    if (/favicon|8181|XNNPACK|WebSocket|NotFound/i.test(m.text())) return;
+    incidents.push(`console : ${m.text()}`);
+});
+
+await page.goto(`${BASE}/labo.html`, { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => window.labo?.inputs?.isReady, null, { timeout: 90000 });
+await page.waitForTimeout(3500);
+
+/** Lit un tableau du laboratoire tel qu'il s'affiche. */
+const lire = (id) => page.evaluate((cible) => {
+    const sortie = {};
+    for (const tr of document.querySelectorAll(`#${cible} tr`)) {
+        sortie[tr.cells[0].textContent.trim()] = tr.cells[1].textContent.trim();
+    }
+    return sortie;
+}, id);
+
+// --- 1. Source Kinect ---
+const source = await lire('t-source');
+if (!/kinect/i.test(source.mode)) throw new Error(`mode ${source.mode} : lancez le faux pont`);
+console.log(`✓ source Kinect reconnue (${source['images/s de la page']} images/s)`);
+
+if (!/\d+\/s/.test(source['pont : couleur'])) {
+    throw new Error(`flux couleur non reçu : ${source['pont : couleur']}`);
+}
+if (!/\d+\/s/.test(source['pont : profondeur'])) {
+    throw new Error(`flux profondeur non reçu : ${source['pont : profondeur']}`);
+}
+console.log(`✓ flux reçus — couleur ${source['pont : couleur']}`
+    + ` · profondeur ${source['pont : profondeur']}`);
+
+// --- 2. Les points annoncés sont bien remplis ---
+const points = await lire('t-points');
+for (const famille of ['pose', 'main', 'visage']) {
+    const texte = points[famille];
+    const [vus, sur] = (texte.match(/(\d+)\s*\/\s*(\d+)/) || []).slice(1).map(Number);
+    if (!vus) throw new Error(`famille ${famille} : aucun point fourni (${texte})`);
+    console.log(`✓ ${famille.padEnd(7)} ${vus} points fournis sur ${sur}`);
+}
+
+// Le visage de la Kinect est volontairement clairsemé : si la page annonçait
+// 468 points remplis, c'est qu'elle compterait des cases vides.
+const [vusVisage, surVisage] = (points.visage.match(/(\d+)\s*\/\s*(\d+)/) || [])
+    .slice(1).map(Number);
+if (surVisage !== 468) throw new Error(`le tableau visage devrait faire 468 cases, pas ${surVisage}`);
+if (vusVisage > 40) {
+    throw new Error(`${vusVisage} points de visage annoncés : la Kinect n'en fournit qu'une poignée`);
+}
+console.log(`✓ visage clairsemé reconnu comme tel (${vusVisage} sur 468)`);
+
+// --- 3. La profondeur est bien dessinée, pas seulement reçue ---
+const profondeurDessinee = await page.evaluate(() => {
+    const c = document.getElementById('profondeur');
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let allumes = 0;
+    for (let i = 0; i < data.length; i += 4 * 97) {
+        if (data[i] + data[i + 1] + data[i + 2] > 24) allumes++;
+    }
+    return allumes;
+});
+if (profondeurDessinee < 20) {
+    throw new Error(`canevas de profondeur quasi vide (${profondeurDessinee} points allumés)`);
+}
+console.log(`✓ profondeur dessinée (${profondeurDessinee} points échantillonnés allumés)`);
+
+// --- 4. La vue principale porte bien les tracés ---
+const vueDessinee = await page.evaluate(() => {
+    const c = document.getElementById('vue');
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let allumes = 0;
+    for (let i = 0; i < data.length; i += 4 * 53) {
+        if (data[i] + data[i + 1] + data[i + 2] > 24) allumes++;
+    }
+    return allumes;
+});
+if (vueDessinee < 50) throw new Error(`vue principale quasi vide (${vueDessinee})`);
+console.log(`✓ vue principale dessinée (${vueDessinee})`);
+
+await page.screenshot({ path: process.env.CAPTURE_KINECT
+    || '/tmp/claude-0/s/825987753981/scratchpad/labo-kinect.png', fullPage: true });
+
+// --- 5. Les bascules agissent vraiment ---
+await page.click('[data-couche="fond"]');
+await page.click('[data-couche="face"]');
+await page.waitForTimeout(600);
+const apresBascule = await lire('t-points');
+if (!/absent|0 \//.test(apresBascule.visage) && apresBascule.visage === points.visage) {
+    throw new Error('éteindre le calque visage n\'a rien changé');
+}
+console.log('✓ les calques s\'éteignent');
+await page.click('[data-couche="face"]');
+await page.click('[data-couche="fond"]');
+
+// --- 6. Bascule vers la webcam ---
+await page.evaluate(() => {
+    const d = window.labo.inputs.diagnostics;
+    window.__coutsKinect = Object.fromEntries(
+        ['hand', 'pose', 'face'].map((k) => [k, d.samples?.[k] || 0]));
+});
+await page.selectOption('#source', 'webcam');
+await page.waitForFunction(() => window.labo.inputs.mode === 'vision', null, { timeout: 120000 });
+await page.waitForTimeout(2500);
+const apres = await lire('t-source');
+if (!/vision/i.test(apres.mode)) throw new Error(`bascule webcam ratée : ${apres.mode}`);
+console.log(`✓ bascule vers la webcam (délégué ${apres['délégué demandé']})`);
+
+const pointsWebcam = await lire('t-points');
+const surVisageWebcam = (pointsWebcam.visage.match(/\/\s*(\d+)/) || [])[1];
+if (surVisageWebcam && Number(surVisageWebcam) !== 468) {
+    throw new Error(`tableau visage inattendu en webcam : ${pointsWebcam.visage}`);
+}
+console.log(`✓ MediaPipe actif (visage ${pointsWebcam.visage})`);
+
+// En mode Kinect la borne ne fait AUCUNE inférence : le capteur suit sur son
+// propre matériel. Les coûts par modèle n'ont donc de sens qu'en webcam, et
+// c'est là qu'un panneau resté à « — » trahirait une page morte.
+// L'étalonnage remet les compteurs à zéro entre deux délégués : il faut
+// laisser le temps à la mesure d'aboutir plutôt que de lire au milieu.
+await page.waitForFunction(() => {
+    const d = window.labo.inputs.diagnostics;
+    return ['hand', 'pose', 'face'].some((k) => (d.samples?.[k] || 0) > 0);
+}, null, { timeout: 90000 }).catch(() => {
+    throw new Error('aucun échantillon de coût en mode webcam : le panneau resterait vide');
+});
+const coutsVus = await page.evaluate(() => {
+    const d = window.labo.inputs.diagnostics;
+    return Object.fromEntries(['hand', 'pose', 'face'].map((k) => [k, d.samples?.[k] || 0]));
+});
+console.log(`✓ coûts relevés en webcam (mains ${coutsVus.hand} · pose ${coutsVus.pose}`
+    + ` · visage ${coutsVus.face} mesures)`);
+
+const coutsKinect = await page.evaluate(() => window.__coutsKinect);
+if (Object.values(coutsKinect).some((n) => n > 0)) {
+    throw new Error(`la Kinect a déclenché des inférences MediaPipe : ${JSON.stringify(coutsKinect)}`);
+}
+console.log('✓ aucune inférence MediaPipe pendant le mode Kinect');
+
+await page.screenshot({ path: process.env.CAPTURE
+    || '/tmp/claude-0/s/825987753981/scratchpad/labo.png', fullPage: true });
+
+if (incidents.length) throw new Error(`incidents :\n  ${incidents.join('\n  ')}`);
+console.log('✓ aucune exception ni erreur console');
+
+console.log('\n✅ TOUT PASSE');
+await navigateur.close();

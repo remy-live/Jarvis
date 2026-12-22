@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JARVIS — Laboratoire</title>
+<style>
+:root {
+    --cyan: #00e5ff; --vert: #7ec98f; --rouge: #ff0055;
+    --ambre: #ffb648; --fond: #05080f; --carte: #0b1220;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0; background: var(--fond); color: #cfe6ff;
+    font: 13px/1.5 "Consolas", "SF Mono", monospace;
+}
+header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 12px 18px; border-bottom: 1px solid #16263c; background: #070c16;
+    position: sticky; top: 0; z-index: 10;
+}
+h1 { font-size: 15px; margin: 0; letter-spacing: 2px; color: var(--cyan); }
+button, select {
+    background: #0e1a2c; color: #cfe6ff; border: 1px solid #1d3550;
+    border-radius: 6px; padding: 6px 12px;
+    font: inherit; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--cyan); color: #fff; }
+button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+main {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: 14px; padding: 14px 18px 40px; align-items: start;
+}
+section {
+    background: var(--carte); border: 1px solid #16263c; border-radius: 10px;
+    padding: 12px 14px;
+}
+section.large { grid-column: 1 / -1; }
+@media (min-width: 1100px) { section.vue { grid-column: span 2; } }
+h2 {
+    font-size: 11px; letter-spacing: 2px; margin: 0 0 10px;
+    color: #6f8db0; text-transform: uppercase;
+}
+canvas { width: 100%; display: block; border-radius: 6px; background: #000; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 3px 0; vertical-align: top; }
+td:first-child { color: #6f8db0; padding-right: 10px; white-space: nowrap; }
+td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--vert); }
+.ko { color: var(--rouge); }
+.att { color: var(--ambre); }
+.bascules { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.bascules button { padding: 4px 9px; font-size: 11px; }
+.note { color: #5d7795; font-size: 11px; margin: 8px 0 0; }
+#journal {
+    max-height: 160px; overflow-y: auto; white-space: pre-wrap;
+    font-size: 11px; color: #88a6c8;
+}
+.jauge { height: 6px; background: #122033; border-radius: 3px; overflow: hidden; margin-top: 3px; }
+.jauge > div { height: 100%; background: var(--cyan); }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>JARVIS · LABORATOIRE</h1>
+    <label>source
+        <select id="source">
+            <option value="auto">auto (Kinect si le pont répond)</option>
+            <option value="kinect">Kinect seule</option>
+            <option value="webcam">webcam + MediaPipe</option>
+        </select>
+    </label>
+    <button id="relancer">relancer la source</button>
+    <button id="miroir" aria-pressed="true">miroir</button>
+    <button id="etalonner">réétalonner le délégué</button>
+    <button id="copier">copier le rapport</button>
+    <span id="resume"></span>
+</header>
+
+<main>
+    <section class="vue">
+        <h2>Vue principale</h2>
+        <div class="bascules">
+            <button data-couche="pose" aria-pressed="true">squelette</button>
+            <button data-couche="hand" aria-pressed="true">mains</button>
+            <button data-couche="face" aria-pressed="true">visage</button>
+            <button data-couche="numeros" aria-pressed="false">numéros</button>
+            <button data-couche="fond" aria-pressed="true">image</button>
+        </div>
+        <canvas id="vue" width="640" height="480"></canvas>
+        <p class="note" id="note-vue"></p>
+    </section>
+
+    <section>
+        <h2>Source &amp; performance</h2>
+        <table id="t-source"></table>
+    </section>
+
+    <section>
+        <h2>Points fournis</h2>
+        <table id="t-points"></table>
+        <p class="note">
+            Un point « fourni » a une visibilité non nulle. C'est la mesure qui
+            compte : un tableau de 468 cases dont 13 sont remplies reste un
+            tableau de 468 cases, et un jeu qui lit la 234<sup>e</sup> lit zéro.
+        </p>
+    </section>
+
+    <section>
+        <h2>Mains</h2>
+        <table id="t-mains"></table>
+    </section>
+
+    <section>
+        <h2>Visage</h2>
+        <table id="t-visage"></table>
+    </section>
+
+    <section>
+        <h2>Profondeur <span id="depth-etat" class="note"></span></h2>
+        <canvas id="profondeur" width="512" height="424"></canvas>
+        <p class="note">Fournie par le pont Kinect uniquement.</p>
+    </section>
+
+    <section>
+        <h2>Stabilité (données brutes, non lissées)</h2>
+        <table id="t-stab"></table>
+        <p class="note">
+            Écart-type de la position sur une seconde. Les jeux voient ces
+            valeurs lissées : ce panneau montre ce que le capteur envoie.
+        </p>
+    </section>
+
+    <section class="large">
+        <h2>Journal</h2>
+        <div id="journal"></div>
+    </section>
+</main>
+
+<!-- Éléments que l'InputSystem de la borne s'attend à trouver. La page de
+     test réutilise le vrai système d'entrée plutôt que d'en réécrire un :
+     ce qui est éprouvé ici est exactement ce qui tourne en jeu. -->
+<video id="webcam-video" autoplay playsinline muted style="display:none"></video>
+<canvas id="feedback-canvas" style="display:none"></canvas>
+
+<script type="module">
+import { InputSystem } from './js/input/InputSystem.js';
+import { CONFIG } from './js/core/Config.js';
+
+const $ = (id) => document.getElementById(id);
+const vue = $('vue');
+const ctx = vue.getContext('2d');
+const ctxP = $('profondeur').getContext('2d');
+
+const couches = { pose: true, hand: true, face: true, numeros: false, fond: true };
+let miroir = true;
+
+const lignes = [];
+function journal(texte, classe = '') {
+    const heure = new Date().toLocaleTimeString('fr-FR');
+    lignes.push(`[${heure}] ${texte}`);
+    while (lignes.length > 120) lignes.shift();
+    $('journal').textContent = lignes.join('\n');
+    $('journal').scrollTop = $('journal').scrollHeight;
+    if (classe) console.log(texte);
+}
+
+// ---------------------------------------------------------------- affichage
+// L'InputSystem n'a besoin que de cinq choses de l'affichage : un repère
+// virtuel et de quoi placer le curseur. Un substitut évite d'embarquer
+// Three.js dans une page de diagnostic.
+const display = {
+    virtW: vue.width, virtH: vue.height,
+    toVirtual: (x, y) => ({ x: x * vue.width, y: y * vue.height }),
+    toFeedback: (x, y, canvas) => ({ x: x * canvas.width, y: y * canvas.height }),
+    updateCursor: () => {}
+};
+
+// ------------------------------------------------------------------- source
+const inputs = new InputSystem();
+window.labo = { inputs, display };
+
+let choixSource = 'auto';
+const vraiKinectWanted = inputs._kinectWanted.bind(inputs);
+inputs._kinectWanted = () => {
+    if (choixSource === 'webcam') return false;
+    if (choixSource === 'kinect') return true;
+    return vraiKinectWanted();
+};
+
+async function demarrerSource() {
+    journal(`source demandée : ${choixSource}`);
+    try {
+        const mode = await inputs.initialize((texte, pct) => {
+            $('resume').textContent = `${texte} ${pct}%`;
+        });
+        $('resume').textContent = '';
+        journal(`mode obtenu : ${mode}`);
+
+        // En jeu, c'est `Game.setup` qui déclare les détecteurs voulus. Une
+        // page de test les veut tous : sans cette ligne, pose et visage
+        // resteraient vides et le laboratoire conclurait à tort qu'ils
+        // manquent.
+        inputs.setActiveTrackers({ hands: true, face: true, pose: true });
+        if (mode === 'vision' && !inputs.rememberedDelegate()) {
+            journal('aucun délégué mémorisé : étalonnage en cours…');
+            const verdict = await inputs.calibrateDelegate();
+            if (verdict) {
+                journal(`délégué retenu : ${verdict.delegate} `
+                    + `(GPU ${verdict.gpu?.toFixed(0) ?? '—'} ms · CPU ${verdict.cpu?.toFixed(0) ?? '—'} ms)`);
+            }
+        }
+    } catch (error) {
+        journal(`échec de la source : ${error?.message || error}`);
+    }
+}
+
+// --------------------------------------------- flux bruts du pont (Kinect)
+// Le pont sert l'image couleur et la profondeur sur des voies distinctes :
+// l'InputSystem n'en lit que le squelette, donc la page s'y abonne elle-même.
+let imageCouleur = null;
+let octets = { couleur: 0, profondeur: 0 };
+let debit = { couleur: 0, profondeur: 0 };
+const compte = { couleur: 0, profondeur: 0 };
+const socketsOuverts = { couleur: false, profondeur: false };
+
+function brancherFlux(chemin, nom, surBlob) {
+    const url = (CONFIG.kinect?.url || 'ws://127.0.0.1:8181').replace(/\/$/, '') + chemin;
+    let socket = null;
+    const ouvrir = () => {
+        try { socket = new WebSocket(url); } catch { return; }
+        socket.binaryType = 'blob';
+        socket.onopen = () => { socketsOuverts[nom] = true; journal(`flux ${nom} ouvert`); };
+        socket.onclose = () => {
+            socketsOuverts[nom] = false;
+            setTimeout(ouvrir, 3000);
+        };
+        socket.onerror = () => {};
+        socket.onmessage = (event) => {
+            if (typeof event.data === 'string') return;  // pont périmé
+            compte[nom]++;
+            octets[nom] = event.data.size;
+            surBlob(event.data);
+        };
+    };
+    ouvrir();
+}
+
+brancherFlux('/color', 'couleur', (blob) => {
+    createImageBitmap(blob).then((bitmap) => {
+        imageCouleur?.close?.();
+        imageCouleur = bitmap;
+    }).catch(() => {});
+});
+
+brancherFlux('/depth', 'profondeur', (blob) => {
+    createImageBitmap(blob).then((bitmap) => {
+        const c = $('profondeur');
+        ctxP.save();
+        if (miroir) { ctxP.translate(c.width, 0); ctxP.scale(-1, 1); }
+        ctxP.drawImage(bitmap, 0, 0, c.width, c.height);
+        ctxP.restore();
+        bitmap.close();
+    }).catch(() => {});
+});
+
+setInterval(() => {
+    debit = { couleur: compte.couleur, profondeur: compte.profondeur };
+    compte.couleur = 0; compte.profondeur = 0;
+}, 1000);
+
+// ------------------------------------------------------------------ tracés
+const OS = [
+    [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+    [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]
+];
+const DOIGTS = [
+    [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+    [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16],
+    [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
+];
+
+function pos(point) {
+    if (!point || point.visibility === 0) return null;
+    const x = miroir ? 1 - point.x : point.x;
+    return { x: x * vue.width, y: point.y * vue.height };
+}
+
+function tracerPoints(liste, couleur, rayon, paires) {
+    if (!Array.isArray(liste)) return 0;
+    let fournis = 0;
+    ctx.strokeStyle = couleur;
+    ctx.lineWidth = 2;
+    if (paires) {
+        for (const [a, b] of paires) {
+            const pa = pos(liste[a]); const pb = pos(liste[b]);
+            if (pa && pb) { ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); }
+        }
+    }
+    ctx.fillStyle = couleur;
+    for (let i = 0; i < liste.length; i++) {
+        const p = pos(liste[i]);
+        if (!p) continue;
+        fournis++;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rayon, 0, Math.PI * 2);
+        ctx.fill();
+        if (couches.numeros && rayon >= 3) {
+            ctx.fillStyle = '#fff';
+            ctx.font = '9px monospace';
+            ctx.fillText(String(i), p.x + 4, p.y - 4);
+            ctx.fillStyle = couleur;
+        }
+    }
+    return fournis;
+}
+
+// ----------------------------------------------------------- stabilité
+const historique = [];
+function suivreStabilite(joueur) {
+    const t = performance.now();
+    if (joueur?.detected && Number.isFinite(joueur.x)) {
+        historique.push({ x: joueur.x, y: joueur.y, t });
+    }
+    while (historique.length && t - historique[0].t > 1000) historique.shift();
+    if (historique.length < 5) return null;
+    const moy = (cle) => historique.reduce((s, p) => s + p[cle], 0) / historique.length;
+    const mx = moy('x'); const my = moy('y');
+    const ecart = (cle, m) => Math.sqrt(
+        historique.reduce((s, p) => s + (p[cle] - m) ** 2, 0) / historique.length);
+    return { x: ecart('x', mx), y: ecart('y', my), n: historique.length };
+}
+
+// -------------------------------------------------------------- rendu
+const fournis = { pose: 0, hand: 0, face: 0 };
+let fps = 0; let imagesVues = 0; let derniereSeconde = performance.now();
+
+function remplir(table, paires) {
+    table.innerHTML = paires
+        .map(([cle, valeur, classe]) =>
+            `<tr><td>${cle}</td><td class="${classe || ''}">${valeur}</td></tr>`)
+        .join('');
+}
+
+function boucle(timestamp) {
+    requestAnimationFrame(boucle);
+
+    imagesVues++;
+    if (timestamp - derniereSeconde >= 1000) {
+        fps = imagesVues; imagesVues = 0; derniereSeconde = timestamp;
+    }
+
+    if (inputs.isReady || inputs.mode === 'fallback') {
+        try { inputs.update(timestamp, display); } catch (error) {
+            journal(`erreur dans update : ${error.message}`);
+        }
+    }
+
+    ctx.clearRect(0, 0, vue.width, vue.height);
+
+    // Fond : image couleur du pont en mode Kinect, flux webcam sinon.
+    if (couches.fond) {
+        ctx.save();
+        if (miroir) { ctx.translate(vue.width, 0); ctx.scale(-1, 1); }
+        if (inputs.mode === 'kinect' && imageCouleur) {
+            ctx.drawImage(imageCouleur, 0, 0, vue.width, vue.height);
+        } else if (inputs.video?.readyState >= 2) {
+            ctx.drawImage(inputs.video, 0, 0, vue.width, vue.height);
+        }
+        ctx.restore();
+    }
+
+    const joueur = inputs.players?.[0];
+    fournis.pose = couches.pose
+        ? tracerPoints(joueur?.poseLandmarks || joueur?.pose?.raw, '#00e5ff', 4, OS) : 0;
+    fournis.hand = couches.hand
+        ? tracerPoints(joueur?.hand?.raw, '#ffb648', 3, DOIGTS) : 0;
+    fournis.face = couches.face
+        ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null) : 0;
+
+    // Curseur effectif : ce que les jeux reçoivent réellement.
+    if (joueur?.detected && Number.isFinite(joueur.x)) {
+        const cx = (miroir ? 1 - joueur.x / display.virtW : joueur.x / display.virtW) * vue.width;
+        const cy = (joueur.y / display.virtH) * vue.height;
+        ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cx, cy, 12, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    majTableaux(joueur);
+}
+
+function majTableaux(joueur) {
+    const d = inputs.diagnostics || {};
+    const retenu = inputs.rememberedDelegate?.();
+    // Le système d'entrée cumule un coût et un nombre d'échantillons par
+    // modèle : la moyenne se calcule ici, comme le fait l'étalonnage.
+    const cout = (cle) => {
+        const n = d.samples?.[cle] || 0;
+        if (!n) return 'pas encore mesuré';
+        return `${(d.cost[cle] / n).toFixed(1)} ms (${n} mesures)`;
+    };
+
+    remplir($('t-source'), [
+        ['mode', inputs.mode || '—', inputs.mode === 'fallback' ? 'att' : 'ok'],
+        ['prêt', inputs.isReady ? 'oui' : 'non', inputs.isReady ? 'ok' : 'ko'],
+        ['images/s de la page', fps, fps >= 50 ? 'ok' : 'att'],
+        ['délégué demandé', d.delegateAsked || '—'],
+        ['délégué mesuré', retenu
+            ? `${retenu.delegate} (GPU ${retenu.gpu?.toFixed(0) ?? '—'} · CPU ${retenu.cpu?.toFixed(0) ?? '—'} ms)`
+            : 'jamais mesuré', retenu ? 'ok' : 'att'],
+        ['carte graphique', d.renderer || '—'],
+        ['coût mains', cout('hand')],
+        ['coût pose', cout('pose')],
+        ['coût visage', cout('face')],
+        ['dernière inférence', Number.isFinite(inputs.lastInferenceMs)
+            ? `${inputs.lastInferenceMs.toFixed(1)} ms` : '—'],
+        ['pont : couleur', socketsOuverts.couleur
+            ? `${debit.couleur}/s · ${(octets.couleur / 1024).toFixed(0)} ko`
+            : 'fermé', socketsOuverts.couleur ? 'ok' : 'att'],
+        ['pont : profondeur', socketsOuverts.profondeur
+            ? `${debit.profondeur}/s · ${(octets.profondeur / 1024).toFixed(0)} ko`
+            : 'fermé', socketsOuverts.profondeur ? 'ok' : 'att']
+    ]);
+
+    const total = (tableau) => Array.isArray(tableau) ? tableau.length : 0;
+    const ligneFamille = (nom, tableau, vus) => {
+        const n = total(tableau);
+        const pct = n ? Math.round((vus / n) * 100) : 0;
+        return [nom, n ? `${vus} / ${n} (${pct} %)` : 'absent', vus ? 'ok' : 'att'];
+    };
+    remplir($('t-points'), [
+        ligneFamille('pose', joueur?.poseLandmarks || joueur?.pose?.raw, fournis.pose),
+        ligneFamille('main', joueur?.hand?.raw, fournis.hand),
+        ligneFamille('visage', joueur?.face?.raw, fournis.face)
+    ]);
+
+    remplir($('t-mains'), [
+        ['détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
+        ['pince', joueur?.pinch ? 'fermée' : 'ouverte', joueur?.pinch ? 'ok' : ''],
+        ['bras levés', joueur?.handsUp ? 'oui' : 'non'],
+        ['paume', joueur?.palm
+            ? `${joueur.palm.x?.toFixed?.(3)} / ${joueur.palm.y?.toFixed?.(3)}` : '—'],
+        ['bout d\'index', joueur?.indexTip
+            ? `${joueur.indexTip.x?.toFixed?.(0)} / ${joueur.indexTip.y?.toFixed?.(0)}` : '—'],
+        ['curseur (virtuel)', Number.isFinite(joueur?.x)
+            ? `${joueur.x.toFixed(0)} / ${joueur.y.toFixed(0)}` : '—']
+    ]);
+
+    const m = joueur?.face;
+    remplir($('t-visage'), [
+        ['visage suivi', m ? 'oui' : 'non', m ? 'ok' : 'att'],
+        ['bouche ouverte', Number.isFinite(m?.mouthOpen)
+            ? m.mouthOpen.toFixed(3) : '—',
+            (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : ''],
+        ['nez', m?.nose ? `${m.nose.x?.toFixed?.(0)} / ${m.nose.y?.toFixed?.(0)}` : '—'],
+        ['points remplis', `${fournis.face}`, fournis.face ? 'ok' : 'att']
+    ]);
+
+    const s = suivreStabilite(joueur);
+    remplir($('t-stab'), [
+        ['échantillons (1 s)', s ? s.n : '—'],
+        ['écart-type X', s ? `${s.x.toFixed(1)} px` : '—', s && s.x > 12 ? 'att' : 'ok'],
+        ['écart-type Y', s ? `${s.y.toFixed(1)} px` : '—', s && s.y > 12 ? 'att' : 'ok']
+    ]);
+
+    $('depth-etat').textContent = socketsOuverts.profondeur ? '' : '— pont absent';
+    $('note-vue').textContent = inputs.mode === 'kinect'
+        ? 'Image couleur du pont, squelette et visage déduits par KinectInput.'
+        : inputs.mode === 'vision'
+            ? 'Flux webcam, points fournis par MediaPipe.'
+            : 'Aucune source : souris et clavier.';
+}
+
+// ------------------------------------------------------------ commandes
+for (const bouton of document.querySelectorAll('[data-couche]')) {
+    bouton.onclick = () => {
+        const cle = bouton.dataset.couche;
+        couches[cle] = !couches[cle];
+        bouton.setAttribute('aria-pressed', String(couches[cle]));
+    };
+}
+$('miroir').onclick = () => {
+    miroir = !miroir;
+    $('miroir').setAttribute('aria-pressed', String(miroir));
+};
+$('source').onchange = async (event) => {
+    choixSource = event.target.value;
+    await relancer();
+};
+$('relancer').onclick = () => relancer();
+
+async function relancer() {
+    journal('relance de la source…');
+    try { inputs.releaseCamera?.(); } catch { /* sans importance */ }
+    inputs.isReady = false;
+    inputs._booted = false;
+    await demarrerSource();
+}
+
+$('etalonner').onclick = async () => {
+    inputs.forgetDelegate?.();
+    journal('mesure du délégué…');
+    const verdict = await inputs.calibrateDelegate({
+        onStatus: (texte) => journal(`  ${texte}`)
+    });
+    journal(verdict
+        ? `délégué retenu : ${verdict.delegate} (GPU ${verdict.gpu?.toFixed(0)} ms · CPU ${verdict.cpu?.toFixed(0)} ms)`
+        : 'mesure sans verdict exploitable');
+};
+
+$('copier').onclick = async () => {
+    const texte = [...document.querySelectorAll('section')].map((section) => {
+        const titre = section.querySelector('h2')?.textContent?.trim() || '';
+        const corps = [...section.querySelectorAll('tr')]
+            .map((tr) => `  ${tr.cells[0].textContent} : ${tr.cells[1].textContent}`)
+            .join('\n');
+        return corps ? `${titre}\n${corps}` : null;
+    }).filter(Boolean).join('\n\n');
+    const rapport = `LABORATOIRE JARVIS — ${new Date().toLocaleString('fr-FR')}\n\n${texte}`
+        + `\n\nJournal\n${lignes.slice(-25).join('\n')}`;
+    try {
+        await navigator.clipboard.writeText(rapport);
+        journal('rapport copié');
+    } catch {
+        journal('copie refusée par le navigateur — rapport dans la console');
+        console.log(rapport);
+    }
+};
+
+window.addEventListener('error', (event) => journal(`erreur : ${event.message}`));
+
+journal('laboratoire prêt');
+await demarrerSource();
+requestAnimationFrame(boucle);
+</script>
+</body>
+</html>
