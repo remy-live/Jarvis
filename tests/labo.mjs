@@ -49,16 +49,36 @@ const lire = (id) => page.evaluate((cible) => {
 // --- 1. Source Kinect ---
 const source = await lire('t-source');
 if (!/kinect/i.test(source.mode)) throw new Error(`mode ${source.mode} : lancez le faux pont`);
-console.log(`✓ source Kinect reconnue (${source['images/s de la page']} images/s)`);
+console.log(`✓ source Kinect reconnue (${source['images/s']} images/s)`);
 
-if (!/\d+\/s/.test(source['pont : couleur'])) {
-    throw new Error(`flux couleur non reçu : ${source['pont : couleur']}`);
+if (!/\d+\/s/.test(source['pont couleur'])) {
+    throw new Error(`flux couleur non reçu : ${source['pont couleur']}`);
 }
-if (!/\d+\/s/.test(source['pont : profondeur'])) {
-    throw new Error(`flux profondeur non reçu : ${source['pont : profondeur']}`);
+if (!/\d+\/s/.test(source['pont profondeur'])) {
+    throw new Error(`flux profondeur non reçu : ${source['pont profondeur']}`);
 }
-console.log(`✓ flux reçus — couleur ${source['pont : couleur']}`
-    + ` · profondeur ${source['pont : profondeur']}`);
+console.log(`✓ flux reçus — couleur ${source['pont couleur']}`
+    + ` · profondeur ${source['pont profondeur']}`);
+
+// --- 1 bis. Tout tient sur un écran ---
+// Une page de diagnostic qu'il faut faire défiler cache toujours la moitié
+// de ce qu'on est venu y lire ; et c'est elle qu'on consulte quand rien ne
+// marche, donc au pire moment pour chercher un panneau hors champ.
+for (const taille of [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(taille);
+    await page.waitForTimeout(700);
+    const debord = await page.evaluate(() => ({
+        page: document.documentElement.scrollHeight,
+        ecran: window.innerHeight
+    }));
+    if (debord.page > debord.ecran + 2) {
+        throw new Error(`en ${taille.width}×${taille.height}, la page déborde `
+            + `de ${debord.page - debord.ecran} px`);
+    }
+}
+console.log('✓ tout tient sur un écran (1920×1080 et 1366×768)');
+await page.setViewportSize({ width: 1500, height: 1000 });
+await page.waitForTimeout(700);
 
 // --- 2. Les points annoncés sont bien remplis ---
 const points = await lire('t-points');
@@ -133,7 +153,7 @@ await page.waitForFunction(() => window.labo.inputs.mode === 'vision', null, { t
 await page.waitForTimeout(2500);
 const apres = await lire('t-source');
 if (!/vision/i.test(apres.mode)) throw new Error(`bascule webcam ratée : ${apres.mode}`);
-console.log(`✓ bascule vers la webcam (délégué ${apres['délégué demandé']})`);
+console.log(`✓ bascule vers la webcam (délégué ${apres['délégué']})`);
 
 const pointsWebcam = await lire('t-points');
 const surVisageWebcam = (pointsWebcam.visage.match(/\/\s*(\d+)/) || [])[1];

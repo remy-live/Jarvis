@@ -13,49 +13,71 @@
 * { box-sizing: border-box; }
 body {
     margin: 0; background: var(--fond); color: #cfe6ff;
-    font: 13px/1.5 "Consolas", "SF Mono", monospace;
+    font: 12px/1.45 "Consolas", "SF Mono", monospace;
+    /* Une page de diagnostic qu'il faut faire défiler cache toujours la
+       moitié de ce qu'on est venu y lire. Tout tient sur un écran. */
+    height: 100vh; overflow: hidden; display: flex; flex-direction: column;
 }
 header {
-    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-    padding: 12px 18px; border-bottom: 1px solid #16263c; background: #070c16;
-    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 14px; border-bottom: 1px solid #16263c; background: #070c16;
+    flex: 0 0 auto;
 }
-h1 { font-size: 15px; margin: 0; letter-spacing: 2px; color: var(--cyan); }
+h1 { font-size: 13px; margin: 0; letter-spacing: 2px; color: var(--cyan); }
 button, select {
     background: #0e1a2c; color: #cfe6ff; border: 1px solid #1d3550;
-    border-radius: 6px; padding: 6px 12px;
+    border-radius: 6px; padding: 4px 10px;
     font: inherit; cursor: pointer;
 }
 button:hover, select:hover { border-color: var(--cyan); color: #fff; }
 button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+button:disabled { opacity: 0.4; cursor: default; }
+
+/* Bandeau d'état : ce que la console disait et que personne n'allait lire. */
+#bandeau {
+    flex: 0 0 auto; padding: 7px 14px; font-size: 12px;
+    background: #2a1a05; color: var(--ambre); border-bottom: 1px solid #3d2a08;
+    display: none;
+}
+#bandeau.visible { display: block; }
+#bandeau code {
+    background: #000; padding: 1px 6px; border-radius: 4px; color: #ffd79a;
+}
+
 main {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
-    gap: 14px; padding: 14px 18px 40px; align-items: start;
+    flex: 1 1 auto; min-height: 0;
+    display: grid; gap: 10px; padding: 10px 14px;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) 92px;
 }
 section {
-    background: var(--carte); border: 1px solid #16263c; border-radius: 10px;
-    padding: 12px 14px;
+    background: var(--carte); border: 1px solid #16263c; border-radius: 9px;
+    padding: 9px 11px; min-height: 0;
+    display: flex; flex-direction: column; overflow: hidden;
 }
-section.large { grid-column: 1 / -1; }
-@media (min-width: 1100px) { section.vue { grid-column: span 2; } }
+section > table, section > #journal { overflow-y: auto; min-height: 0; }
+.vue { grid-row: span 2; }
+.journal { grid-column: 1 / -1; }
 h2 {
-    font-size: 11px; letter-spacing: 2px; margin: 0 0 10px;
-    color: #6f8db0; text-transform: uppercase;
+    font-size: 10px; letter-spacing: 2px; margin: 0 0 7px;
+    color: #6f8db0; text-transform: uppercase; flex: 0 0 auto;
 }
-canvas { width: 100%; display: block; border-radius: 6px; background: #000; }
+canvas {
+    width: 100%; display: block; border-radius: 5px; background: #000;
+    flex: 1 1 auto; min-height: 0; object-fit: contain;
+}
 table { width: 100%; border-collapse: collapse; }
-td { padding: 3px 0; vertical-align: top; }
-td:first-child { color: #6f8db0; padding-right: 10px; white-space: nowrap; }
+td { padding: 2px 0; vertical-align: top; }
+td:first-child { color: #6f8db0; padding-right: 8px; white-space: nowrap; }
 td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .ok { color: var(--vert); }
 .ko { color: var(--rouge); }
 .att { color: var(--ambre); }
-.bascules { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.bascules button { padding: 4px 9px; font-size: 11px; }
-.note { color: #5d7795; font-size: 11px; margin: 8px 0 0; }
+.bascules { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; flex: 0 0 auto; }
+.bascules button { padding: 3px 8px; font-size: 10px; }
+.note { color: #5d7795; font-size: 10px; margin: 6px 0 0; flex: 0 0 auto; }
 #journal {
-    max-height: 160px; overflow-y: auto; white-space: pre-wrap;
-    font-size: 11px; color: #88a6c8;
+    flex: 1 1 auto; white-space: pre-wrap; font-size: 10px; color: #88a6c8;
 }
 .jauge { height: 6px; background: #122033; border-radius: 3px; overflow: hidden; margin-top: 3px; }
 .jauge > div { height: 100%; background: var(--cyan); }
@@ -79,9 +101,11 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
     <span id="resume"></span>
 </header>
 
+<div id="bandeau"></div>
+
 <main>
     <section class="vue">
-        <h2>Vue principale</h2>
+        <h2>Vue principale <span id="note-vue" class="note" style="margin:0 0 0 6px"></span></h2>
         <div class="bascules">
             <button data-couche="pose" aria-pressed="true">squelette</button>
             <button data-couche="hand" aria-pressed="true">mains</button>
@@ -90,67 +114,37 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
             <button data-couche="fond" aria-pressed="true">image</button>
         </div>
         <canvas id="vue" width="640" height="480"></canvas>
-        <p class="note" id="note-vue"></p>
     </section>
 
     <section>
         <h2>Source &amp; performance</h2>
         <table id="t-source"></table>
+        <table id="t-stab"></table>
     </section>
 
     <section>
-        <h2>Points fournis</h2>
+        <h2>Profondeur <span id="depth-etat" class="note" style="margin:0 0 0 6px"></span></h2>
+        <canvas id="profondeur" width="512" height="424"></canvas>
+    </section>
+
+    <section>
+        <h2>Points fournis · mains · visage</h2>
         <table id="t-points"></table>
-        <p class="note">
-            Un point « fourni » a une visibilité non nulle. C'est la mesure qui
-            compte : un tableau de 468 cases dont 13 sont remplies reste un
-            tableau de 468 cases, et un jeu qui lit la 234<sup>e</sup> lit zéro.
-        </p>
+        <table id="t-mains"></table>
+        <table id="t-visage"></table>
     </section>
 
     <section>
         <h2>Épreuve d'endurance</h2>
         <div class="bascules">
-            <button id="endurance">lancer 60 s de charge continue</button>
+            <button id="endurance">lancer 60 s de charge</button>
             <button id="arreter-endurance" disabled>arrêter</button>
         </div>
-        <canvas id="courbe" width="600" height="150"></canvas>
+        <canvas id="courbe" width="600" height="110"></canvas>
         <table id="t-endurance"></table>
-        <p class="note">
-            Un seul modèle tourne en continu et son coût est relevé par
-            tranches de cinq secondes. Si le coût monte puis se stabilise plus
-            haut, la machine se bride sous charge — thermique ou plan
-            d'alimentation. S'il reste plat, elle est simplement lente, et il
-            n'y a rien à récupérer de ce côté.
-        </p>
     </section>
 
-    <section>
-        <h2>Mains</h2>
-        <table id="t-mains"></table>
-    </section>
-
-    <section>
-        <h2>Visage</h2>
-        <table id="t-visage"></table>
-    </section>
-
-    <section>
-        <h2>Profondeur <span id="depth-etat" class="note"></span></h2>
-        <canvas id="profondeur" width="512" height="424"></canvas>
-        <p class="note">Fournie par le pont Kinect uniquement.</p>
-    </section>
-
-    <section>
-        <h2>Stabilité (données brutes, non lissées)</h2>
-        <table id="t-stab"></table>
-        <p class="note">
-            Écart-type de la position sur une seconde. Les jeux voient ces
-            valeurs lissées : ce panneau montre ce que le capteur envoie.
-        </p>
-    </section>
-
-    <section class="large">
+    <section class="journal">
         <h2>Journal</h2>
         <div id="journal"></div>
     </section>
@@ -368,9 +362,24 @@ let fps = 0; let imagesVues = 0; let derniereSeconde = performance.now();
 
 function remplir(table, paires) {
     table.innerHTML = paires
-        .map(([cle, valeur, classe]) =>
-            `<tr><td>${cle}</td><td class="${classe || ''}">${valeur}</td></tr>`)
+        .map(([cle, valeur, classe, infobulle]) =>
+            `<tr><td>${cle}</td><td class="${classe || ''}"`
+            + `${infobulle ? ` title="${String(infobulle).replace(/"/g, '')}"` : ''}`
+            + `>${valeur}</td></tr>`)
         .join('');
+}
+
+/**
+ * La chaîne complète d'une carte graphique fait quatre lignes et chasse de
+ * l'écran les chiffres qu'on vient lire. On garde la partie qui identifie
+ * la puce ; le reste tient dans l'infobulle.
+ */
+function carteCourte(brut) {
+    if (!brut) return '—';
+    const sansAngle = brut.replace(/^ANGLE \(/, '').replace(/\)$/, '');
+    const morceaux = sansAngle.split(', ');
+    const utile = morceaux.length > 1 ? morceaux[1] : morceaux[0];
+    return utile.length > 32 ? `${utile.slice(0, 31)}…` : utile;
 }
 
 function boucle(timestamp) {
@@ -432,32 +441,26 @@ function majTableaux(joueur) {
     };
 
     remplir($('t-source'), [
-        ['mode', inputs.mode || '—', inputs.mode === 'fallback' ? 'att' : 'ok'],
-        ['prêt', inputs.isReady ? 'oui' : 'non', inputs.isReady ? 'ok' : 'ko'],
-        ['images/s de la page', fps, fps >= 50 ? 'ok' : 'att'],
-        ['délégué demandé', d.delegateAsked || '—'],
-        ['délégué mesuré', retenu
-            ? `${retenu.delegate} (GPU ${retenu.gpu?.toFixed(0) ?? '—'} · CPU ${retenu.cpu?.toFixed(0) ?? '—'} ms)`
-            : 'jamais mesuré', retenu ? 'ok' : 'att'],
-        ['carte graphique', d.renderer || '—'],
-        // Sans SharedArrayBuffer, le runtime WASM de MediaPipe tourne sur un
-        // seul fil quel que soit le nombre de cœurs. Une page servie par
-        // GitHub Pages ne peut pas lever cette limite.
+        ['mode', `${inputs.mode || '—'}${inputs.isReady ? '' : ' (pas prêt)'}`,
+            inputs.mode === 'fallback' ? 'att' : 'ok'],
+        ['images/s', fps, fps >= 50 ? 'ok' : 'att'],
+        ['délégué', retenu
+            ? `${retenu.delegate} — mesuré : GPU ${retenu.gpu?.toFixed(0) ?? '—'}`
+              + ` · CPU ${retenu.cpu?.toFixed(0) ?? '—'} ms`
+            : `${d.delegateAsked || '—'} (jamais mesuré)`, retenu ? 'ok' : 'att'],
+        ['carte', carteCourte(d.renderer), '', d.renderer],
         ['fils WASM', window.crossOriginIsolated
-            ? `possibles (${navigator.hardwareConcurrency} cœurs)`
-            : 'un seul (page non isolée)',
+            ? `oui (${navigator.hardwareConcurrency} cœurs)` : 'non — un seul fil',
             window.crossOriginIsolated ? 'ok' : 'att'],
         ['coût mains', cout('hand')],
         ['coût pose', cout('pose')],
         ['coût visage', cout('face')],
-        ['dernière inférence', Number.isFinite(inputs.lastInferenceMs)
-            ? `${inputs.lastInferenceMs.toFixed(1)} ms` : '—'],
-        ['pont : couleur', socketsOuverts.couleur
-            ? `${debit.couleur}/s · ${(octets.couleur / 1024).toFixed(0)} ko`
-            : 'fermé', socketsOuverts.couleur ? 'ok' : 'att'],
-        ['pont : profondeur', socketsOuverts.profondeur
-            ? `${debit.profondeur}/s · ${(octets.profondeur / 1024).toFixed(0)} ko`
-            : 'fermé', socketsOuverts.profondeur ? 'ok' : 'att']
+        ['pont couleur', socketsOuverts.couleur
+            ? `${debit.couleur}/s · ${(octets.couleur / 1024).toFixed(0)} ko` : 'absent',
+            socketsOuverts.couleur ? 'ok' : 'att'],
+        ['pont profondeur', socketsOuverts.profondeur
+            ? `${debit.profondeur}/s · ${(octets.profondeur / 1024).toFixed(0)} ko` : 'absent',
+            socketsOuverts.profondeur ? 'ok' : 'att']
     ]);
 
     const total = (tableau) => Array.isArray(tableau) ? tableau.length : 0;
@@ -473,35 +476,30 @@ function majTableaux(joueur) {
     ]);
 
     remplir($('t-mains'), [
-        ['détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
+        ['joueur détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
         ['pince', joueur?.pinch ? 'fermée' : 'ouverte', joueur?.pinch ? 'ok' : ''],
         ['bras levés', joueur?.handsUp ? 'oui' : 'non'],
-        ['paume', joueur?.palm
-            ? `${joueur.palm.x?.toFixed?.(3)} / ${joueur.palm.y?.toFixed?.(3)}` : '—'],
-        ['bout d\'index', joueur?.indexTip
-            ? `${joueur.indexTip.x?.toFixed?.(0)} / ${joueur.indexTip.y?.toFixed?.(0)}` : '—'],
-        ['curseur (virtuel)', Number.isFinite(joueur?.x)
+        ['curseur', Number.isFinite(joueur?.x)
             ? `${joueur.x.toFixed(0)} / ${joueur.y.toFixed(0)}` : '—']
     ]);
 
     const m = joueur?.face;
     remplir($('t-visage'), [
         ['visage suivi', m ? 'oui' : 'non', m ? 'ok' : 'att'],
-        ['bouche ouverte', Number.isFinite(m?.mouthOpen)
-            ? m.mouthOpen.toFixed(3) : '—',
-            (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : ''],
-        ['nez', m?.nose ? `${m.nose.x?.toFixed?.(0)} / ${m.nose.y?.toFixed?.(0)}` : '—'],
-        ['points remplis', `${fournis.face}`, fournis.face ? 'ok' : 'att']
+        ['bouche ouverte', Number.isFinite(m?.mouthOpen) ? m.mouthOpen.toFixed(3) : '—',
+            (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : '']
     ]);
 
-    const s = suivreStabilite(joueur);
+    const st = suivreStabilite(joueur);
     remplir($('t-stab'), [
-        ['échantillons (1 s)', s ? s.n : '—'],
-        ['écart-type X', s ? `${s.x.toFixed(1)} px` : '—', s && s.x > 12 ? 'att' : 'ok'],
-        ['écart-type Y', s ? `${s.y.toFixed(1)} px` : '—', s && s.y > 12 ? 'att' : 'ok']
+        ['tremblement brut', st
+            ? `± ${st.x.toFixed(1)} / ${st.y.toFixed(1)} px sur 1 s`
+            : 'pas de joueur suivi',
+            st && Math.max(st.x, st.y) > 12 ? 'att' : (st ? 'ok' : '')]
     ]);
 
     $('depth-etat').textContent = socketsOuverts.profondeur ? '' : '— pont absent';
+    majBandeau();
     $('note-vue').textContent = inputs.mode === 'kinect'
         ? 'Image couleur du pont, squelette et visage déduits par KinectInput.'
         : inputs.mode === 'vision'
@@ -650,6 +648,37 @@ async function lancerEndurance() {
 
 $('endurance').onclick = lancerEndurance;
 rendreEndurance();
+
+/**
+ * Dit à l'écran ce qui manque, et comment y remédier.
+ *
+ * Sans cela, l'absence du pont ne se lisait que dans la console, sous la
+ * forme d'échecs de WebSocket — un message qui suppose qu'on sache déjà
+ * qu'un pont existe, qu'il devrait tourner, et comment le lancer.
+ */
+function majBandeau() {
+    const b = $('bandeau');
+    const pontAbsent = !socketsOuverts.couleur && !socketsOuverts.profondeur;
+
+    if (inputs.mode === 'kinect' && !pontAbsent) { b.className = ''; return; }
+
+    if (pontAbsent) {
+        b.innerHTML = 'Pont Kinect absent — pas de squelette, pas de profondeur. '
+            + 'Lancez-le dans une autre fenêtre : '
+            + '<code>cd bridge\\KinectBridge</code> puis <code>dotnet run</code>, '
+            + 'et rechargez cette page.'
+            + (inputs.mode === 'vision' ? ' En attendant, la webcam prend le relais.' : '');
+        b.className = 'visible';
+        return;
+    }
+
+    // Pont présent mais la borne analyse quand même : le cas d'un pont
+    // lancé après coup, qui ne sert à rien tant qu'on n'a pas rechargé.
+    b.innerHTML = 'Le pont répond, mais cette page est en mode '
+        + `<code>${inputs.mode}</code> — choisissez « Kinect » dans la liste, `
+        + 'ou rechargez la page.';
+    b.className = 'visible';
+}
 
 // ------------------------------------------------------------ commandes
 for (const bouton of document.querySelectorAll('[data-couche]')) {
