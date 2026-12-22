@@ -121,7 +121,7 @@ un duel tout seul.
 | `M` / `Échap` | Revenir au menu |
 | `V` | Vignette caméra ↔ plein écran |
 | `F` | Compteur FPS et coût de l'IA |
-| `I` | Panneau de diagnostic (délégué obtenu, coût par détecteur, débit mesuré) |
+| `I` | Zone de diagnostic : délégué obtenu, coût par détecteur, débit mesuré, et un banc d'essai qui chronomètre les trois modèles sur GPU puis sur processeur |
 
 ### En mode souris
 

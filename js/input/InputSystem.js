@@ -108,6 +108,14 @@ export class InputSystem {
             cameraActual: null,    // ce que la webcam a réellement accordé
             warnings: []
         };
+
+        // Délégué imposé depuis le panneau de diagnostic. null = on laisse
+        // `resolveDelegate()` décider. Sert au banc d'essai, qui compare
+        // GPU et processeur sur la machine réelle plutôt que de déduire le
+        // bon choix du nom de la carte graphique — déduction qui s'est
+        // révélée fausse sur un GPU faible mais bien réel.
+        this._delegateOverride = null;
+        this._activeSource = null;
         this._analysisCount = 0;
         this._analysisWindowStart = 0;
 
@@ -393,6 +401,57 @@ export class InputSystem {
         console.log(`⚙️ INPUTS: mains=${this.enableHands} pose=${this.enablePose} visage=${this.enableFace}`);
     }
 
+    /**
+     * Rejoue l'initialisation du worker avec un autre délégué.
+     *
+     * Le délégué est figé à la création des modèles : en changer impose de
+     * tout recharger. C'est long — plusieurs centaines de millisecondes par
+     * modèle — donc réservé au diagnostic, jamais au fil d'un jeu.
+     *
+     * @param {'GPU'|'CPU'|null} delegate - null rend la main à la détection
+     * @returns {Promise<boolean>} true si le worker a redémarré
+     */
+    async setDelegate(delegate) {
+        if (this.backend !== 'worker' || !this._activeSource) return false;
+
+        const previous = this._delegateOverride;
+        this._delegateOverride = delegate;
+
+        this.workerClient?.dispose();
+        this.workerClient = null;
+        this.diagnostics.models = {};
+        this.resetMeasures();
+
+        try {
+            await this._initWorker(this._activeSource);
+            return true;
+        } catch (error) {
+            // Le délégué demandé n'a pas pris : on remonte à l'état
+            // précédent plutôt que de laisser la borne sans vision.
+            console.warn('⚠️ Changement de délégué impossible :', error?.message || error);
+            this._delegateOverride = previous;
+            try {
+                await this._initWorker(this._activeSource);
+            } catch (fatal) {
+                this.diagnostics.warnings.push('worker perdu après changement de délégué');
+            }
+            return false;
+        }
+    }
+
+    /** Repart de zéro sur les moyennes : une mesure ne doit pas traîner l'ancienne. */
+    resetMeasures() {
+        const diag = this.diagnostics;
+        for (const kind of ['hand', 'pose', 'face']) {
+            diag.cost[kind] = 0;
+            diag.samples[kind] = 0;
+        }
+        diag.analysesPerSec = 0;
+        this.skippedFrames = 0;
+        this._analysisCount = 0;
+        this._analysisWindowStart = 0;
+    }
+
     // ==========================================================
     //  C. BOUCLE PRINCIPALE
     // ==========================================================
@@ -656,7 +715,11 @@ export class InputSystem {
      * lui-même (une seule image en vol, les autres sont sautées).
      */
     _pumpWorker(timestamp) {
-        if (this.workerClient.isBusy || this._grabbingFrame) return;
+        // Le client est momentanément absent pendant un changement de
+        // délégué. Sans cette garde, la boucle de jeu lève, le moteur
+        // l'attrape et se rabat sur le menu — en réécrivant au passage les
+        // détecteurs demandés, ce qui sabotait silencieusement la mesure.
+        if (!this.workerClient || this.workerClient.isBusy || this._grabbingFrame) return;
         if (timestamp - this._lastPumpTime < 1000 / this._maxFps) return;
 
         this._lastPumpTime = timestamp;
@@ -675,7 +738,11 @@ export class InputSystem {
         }).then(
             (bitmap) => {
                 this._grabbingFrame = false;
-                this.workerClient.sendFrame(bitmap, ts);
+
+                // Le worker a pu disparaître pendant le décodage : l'image
+                // se ferme à la main, sinon elle fuit.
+                if (this.workerClient) this.workerClient.sendFrame(bitmap, ts);
+                else bitmap.close();
             },
             (error) => {
                 this._grabbingFrame = false;
@@ -1102,6 +1169,7 @@ export class InputSystem {
                     await this._initWorker(source);
                     this.backend = 'worker';
                     this.modelSource = source.label;
+                    this._activeSource = source;
                     console.log('✅ Vision : inférence dans un Web Worker.');
                     return;
                 } catch (error) {
@@ -1152,7 +1220,7 @@ export class InputSystem {
             }
         };
 
-        const delegate = resolveDelegate();
+        const delegate = this._delegateOverride || resolveDelegate();
         this.diagnostics.delegateAsked = delegate;
         this.diagnostics.renderer = detectRenderer();
 

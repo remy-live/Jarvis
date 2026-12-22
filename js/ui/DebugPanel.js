@@ -1,22 +1,29 @@
 /**
- * PANNEAU DE DIAGNOSTIC (touche I)
+ * ZONE DE DIAGNOSTIC (touche I)
  *
- * Le compteur de la touche F répond à « est-ce que ça rame ». Celui-ci
- * répond à « pourquoi », ce qui demande d'autres chiffres :
+ * Le compteur de la touche F répond à « est-ce que ça rame ». Celle-ci
+ * répond à « pourquoi », et surtout permet d'ESSAYER — lire des chiffres
+ * ne suffisait pas.
+ *
+ * Elle montre ce qui manquait :
  *
  *   - le délégué RÉELLEMENT obtenu, pas celui qu'on a demandé. Le worker
  *     se rabat en cascade quand le GPU est refusé, et personne ne le
  *     savait : une borne pouvait tourner sur le processeur en croyant
  *     utiliser la carte graphique, ou l'inverse.
  *   - le coût PAR détecteur. Les trois s'alternent et n'ont pas le même
- *     prix — un maillage facial vaut plusieurs mains. Une moyenne unique
- *     les confond et désigne le mauvais coupable.
+ *     prix ; une moyenne unique les confond et accuse un innocent.
  *   - le débit MESURÉ, pas déduit. Entre le cadencement, les images
- *     sautées et les analyses évitées, la théorie et la réalité divergent,
- *     et c'est l'écart qui renseigne.
+ *     sautées et les analyses évitées, la théorie et la réalité divergent.
  *
- * Tout est copiable d'un bouton : sur une borne qu'on débogue à distance,
- * un relevé collé vaut mieux qu'une description.
+ * Et elle laisse agir : changer de délégué à chaud, activer un détecteur,
+ * et lancer un banc d'essai qui chronomètre les trois modèles sur GPU puis
+ * sur processeur. Deviner le bon délégué d'après le nom de la carte s'est
+ * révélé faux sur un GPU faible mais bien réel — le mesurer ne peut pas
+ * l'être.
+ *
+ * Tout le relevé se copie d'un bouton : sur une borne qu'on débogue à
+ * distance, un relevé collé vaut mieux qu'une description.
  */
 export class DebugPanel {
     /** @param {import('../core/Engine.js').Engine} engine */
@@ -24,6 +31,8 @@ export class DebugPanel {
         this.engine = engine;
         this.visible = false;
         this._lastPaint = 0;
+        this._busy = false;
+        this._bench = null;      // résultats du dernier banc d'essai
 
         this.dom = document.createElement('div');
         this.dom.id = 'debug-panel';
@@ -56,7 +65,202 @@ export class DebugPanel {
         this.dom.remove();
     }
 
-    // ----------------------------------------------------------
+    // ==========================================================
+    //  BANC D'ESSAI
+    // ==========================================================
+
+    /**
+     * Chronomètre chaque détecteur sur GPU puis sur processeur.
+     *
+     * Chaque combinaison impose de recharger le modèle et d'accumuler assez
+     * d'analyses pour que la moyenne veuille dire quelque chose. C'est long
+     * sur une machine lente — précisément celles qu'on cherche à diagnostiquer
+     * — d'où l'affichage de la progression plutôt qu'une attente muette.
+     */
+    async runBenchmark() {
+        if (this._busy) return;
+
+        const inputs = this.engine.inputs;
+        if (inputs.mode !== 'vision') {
+            this._progress('banc d\'essai : la vision est inactive');
+            return;
+        }
+        if (inputs.backend !== 'worker') {
+            this._progress('banc d\'essai : réservé au chemin worker');
+            return;
+        }
+
+        this._busy = true;
+        this._benchButton.disabled = true;
+
+        // État à rendre intact : le joueur est au milieu d'une partie.
+        const before = {
+            hands: inputs.enableHands,
+            pose: inputs.enablePose,
+            face: inputs.enableFace,
+            delegate: inputs._delegateOverride
+        };
+
+        const results = {};
+
+        try {
+            for (const delegate of ['GPU', 'CPU']) {
+                results[delegate] = {};
+
+                this._progress(`chargement sur ${delegate}…`);
+                const ok = await inputs.setDelegate(delegate);
+                if (!ok) {
+                    for (const kind of KINDS) results[delegate][kind] = { error: 'refusé' };
+                    continue;
+                }
+
+                for (const kind of KINDS) {
+                    this._progress(`${delegate} · ${LABELS[kind]}…`);
+                    inputs.setActiveTrackers({
+                        hands: kind === 'hand',
+                        pose: kind === 'pose',
+                        face: kind === 'face'
+                    });
+
+                    // Le changement de détecteur doit faire le voyage
+                    // jusqu'au worker, qui charge peut-être le modèle au
+                    // passage. Mesurer pendant ce temps-là ne donnait rien
+                    // sur la première combinaison de chaque délégué.
+                    await pause(SETTLE_MS);
+                    inputs.resetMeasures();
+
+                    results[delegate][kind] = await this._collect(kind);
+                }
+            }
+
+            this._bench = results;
+            this._progress('banc d\'essai terminé');
+        } catch (error) {
+            this._progress(`banc d'essai interrompu : ${error.message}`);
+        } finally {
+            // Restauration, quoi qu'il arrive
+            await inputs.setDelegate(before.delegate);
+            inputs.setActiveTrackers({
+                hands: before.hands, pose: before.pose, face: before.face
+            });
+            inputs.resetMeasures();
+
+            this._busy = false;
+            this._benchButton.disabled = false;
+            this._renderBench();
+            this._paint(true);
+        }
+    }
+
+    /**
+     * Attend d'avoir assez d'analyses pour que la moyenne tienne debout.
+     * @returns {Promise<{ms:number, samples:number}|{error:string}>}
+     */
+    _collect(kind) {
+        const inputs = this.engine.inputs;
+        const deadline = performance.now() + BENCH_TIMEOUT;
+
+        return new Promise((resolve) => {
+            const tick = () => {
+                const diag = inputs.diagnostics;
+                const samples = diag.samples[kind];
+
+                // Le délégué OBTENU, pas celui demandé : le worker se rabat
+                // sur le processeur quand le GPU le refuse, et sans cette
+                // lecture le banc d'essai afficherait la même mesure sous
+                // deux étiquettes, en concluant à une égalité imaginaire.
+                const actual = diag.models[kind]?.delegate || null;
+
+                if (samples >= BENCH_SAMPLES) {
+                    resolve({ ms: diag.cost[kind], samples, actual });
+                    return;
+                }
+                if (performance.now() > deadline) {
+                    // Trop lent pour aboutir : c'est en soi un résultat,
+                    // et le signaler vaut mieux que d'attendre sans fin.
+                    resolve(samples > 0
+                        ? { ms: diag.cost[kind], samples, actual, partial: true }
+                        : { error: 'aucune analyse' });
+                    return;
+                }
+                setTimeout(tick, 250);
+            };
+            tick();
+        });
+    }
+
+    _progress(text) {
+        this._benchStatus.textContent = text;
+    }
+
+    _renderBench() {
+        this._benchBody.innerHTML = '';
+        if (!this._bench) return;
+
+        for (const kind of KINDS) {
+            const gpu = this._bench.GPU?.[kind];
+            const cpu = this._bench.CPU?.[kind];
+
+            const line = document.createElement('div');
+            line.className = 'debug-row';
+
+            const label = document.createElement('span');
+            label.className = 'debug-label';
+            label.textContent = LABELS[kind];
+
+            const value = document.createElement('span');
+            value.className = 'debug-value';
+            value.textContent = this._benchLine(gpu, cpu);
+
+            // Un écart franc mérite d'être vu, pas cherché
+            const verdict = this._verdict(gpu, cpu);
+            if (verdict) line.dataset.level = 'warn';
+
+            line.append(label, value);
+            this._benchBody.appendChild(line);
+        }
+    }
+
+    _benchLine(gpu, cpu) {
+        const part = (asked, result) => {
+            if (!result) return `${asked} —`;
+            if (result.error) return `${asked} ${result.error}`;
+
+            // Le délégué demandé n'a pas été obtenu : le dire, sans quoi la
+            // comparaison ment.
+            const label = result.actual && result.actual !== asked
+                ? `${asked}→${result.actual}`
+                : asked;
+            return `${label} ${result.ms.toFixed(0)} ms${result.partial ? '*' : ''}`;
+        };
+
+        let text = `${part('GPU', gpu)}   ·   ${part('CPU', cpu)}`;
+        const verdict = this._verdict(gpu, cpu);
+        if (verdict) text += `   →   ${verdict}`;
+        return text;
+    }
+
+    /**
+     * « CPU 8,8× plus rapide », ou rien si l'écart ne vaut pas qu'on en parle.
+     *
+     * Deux mesures qui ont tourné sur le même délégué ne se comparent pas :
+     * c'est le même calcul deux fois, et tout verdict serait du bruit.
+     */
+    _verdict(gpu, cpu) {
+        if (!gpu?.ms || !cpu?.ms) return '';
+        if (gpu.actual && cpu.actual && gpu.actual === cpu.actual) {
+            return `un seul délégué disponible (${gpu.actual})`;
+        }
+
+        const ratio = gpu.ms / cpu.ms;
+        if (ratio > 1.3) return `CPU ${ratio.toFixed(1)}× plus rapide`;
+        if (ratio < 0.77) return `GPU ${(1 / ratio).toFixed(1)}× plus rapide`;
+        return 'écart négligeable';
+    }
+
+    // ==========================================================
+    //  CONSTRUCTION
+    // ==========================================================
 
     _build() {
         const head = document.createElement('div');
@@ -82,29 +286,143 @@ export class DebugPanel {
 
         this.dom.append(head, this.body);
 
+        this._buildControls();
+        this._buildBench();
+
         for (const section of this._sections()) {
-            const title = document.createElement('div');
-            title.className = 'debug-section';
-            title.textContent = section.title;
-            this.body.appendChild(title);
-
-            for (const row of section.rows) {
-                const line = document.createElement('div');
-                line.className = 'debug-row';
-
-                const label = document.createElement('span');
-                label.className = 'debug-label';
-                label.textContent = row.label;
-
-                const value = document.createElement('span');
-                value.className = 'debug-value';
-
-                line.append(label, value);
-                this.body.appendChild(line);
-
-                this._rows.push({ ...row, element: value, line });
-            }
+            this._sectionTitle(section.title);
+            for (const row of section.rows) this._row(row);
         }
+    }
+
+    _sectionTitle(text) {
+        const title = document.createElement('div');
+        title.className = 'debug-section';
+        title.textContent = text;
+        this.body.appendChild(title);
+        return title;
+    }
+
+    _row(row, parent = this.body) {
+        const line = document.createElement('div');
+        line.className = 'debug-row';
+
+        const label = document.createElement('span');
+        label.className = 'debug-label';
+        label.textContent = row.label;
+
+        const value = document.createElement('span');
+        value.className = 'debug-value';
+
+        line.append(label, value);
+        parent.appendChild(line);
+
+        this._rows.push({ ...row, element: value, line });
+        return line;
+    }
+
+    _buildControls() {
+        this._sectionTitle('CONTRÔLES');
+
+        // --- Délégué ---
+        const delegateRow = document.createElement('div');
+        delegateRow.className = 'debug-row';
+        delegateRow.innerHTML = '<span class="debug-label">Délégué</span>';
+
+        const delegateGroup = document.createElement('span');
+        delegateGroup.className = 'debug-value debug-group';
+
+        this._delegateButtons = {};
+        for (const [value, text] of [[null, 'auto'], ['GPU', 'GPU'], ['CPU', 'CPU']]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'debug-chip';
+            button.textContent = text;
+            button.addEventListener('click', async () => {
+                if (this._busy) return;
+                this._busy = true;
+                this._progress(`bascule sur ${text}…`);
+                const ok = await this.engine.inputs.setDelegate(value);
+                this._progress(ok ? `délégué : ${text}` : `délégué ${text} refusé`);
+                this._busy = false;
+                this._paint(true);
+            });
+            delegateGroup.appendChild(button);
+            this._delegateButtons[String(value)] = button;
+        }
+
+        delegateRow.appendChild(delegateGroup);
+        this.body.appendChild(delegateRow);
+
+        // --- Détecteurs ---
+        const detectorRow = document.createElement('div');
+        detectorRow.className = 'debug-row';
+        detectorRow.innerHTML = '<span class="debug-label">Détecteurs</span>';
+
+        const detectorGroup = document.createElement('span');
+        detectorGroup.className = 'debug-value debug-group';
+
+        this._detectorButtons = {};
+        for (const kind of KINDS) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'debug-chip';
+            button.textContent = LABELS[kind];
+            button.addEventListener('click', () => {
+                if (this._busy) return;
+                const inputs = this.engine.inputs;
+
+                // Le modèle d'un détecteur jamais demandé n'est pas chargé :
+                // l'activer ici le fait venir, ce qui permet de le mesurer
+                // sans passer par un jeu qui s'en sert.
+                inputs.setActiveTrackers({
+                    hands: kind === 'hand' ? !inputs.enableHands : inputs.enableHands,
+                    pose: kind === 'pose' ? !inputs.enablePose : inputs.enablePose,
+                    face: kind === 'face' ? !inputs.enableFace : inputs.enableFace
+                });
+                this._paint(true);
+            });
+            detectorGroup.appendChild(button);
+            this._detectorButtons[kind] = button;
+        }
+
+        detectorRow.appendChild(detectorGroup);
+        this.body.appendChild(detectorRow);
+
+        // --- Banc d'essai ---
+        const benchRow = document.createElement('div');
+        benchRow.className = 'debug-row';
+        benchRow.innerHTML = '<span class="debug-label">Banc d\'essai</span>';
+
+        const benchGroup = document.createElement('span');
+        benchGroup.className = 'debug-value debug-group';
+
+        this._benchButton = document.createElement('button');
+        this._benchButton.type = 'button';
+        this._benchButton.className = 'debug-chip';
+        this._benchButton.textContent = 'Lancer';
+        this._benchButton.addEventListener('click', () => this.runBenchmark());
+
+        this._benchStatus = document.createElement('span');
+        this._benchStatus.className = 'debug-status';
+        this._benchStatus.textContent = 'chronomètre les 3 modèles sur GPU et processeur';
+
+        benchGroup.append(this._benchButton, this._benchStatus);
+        benchRow.appendChild(benchGroup);
+        this.body.appendChild(benchRow);
+    }
+
+    _buildBench() {
+        this._sectionTitle('RÉSULTATS DU BANC D\'ESSAI');
+        this._benchBody = document.createElement('div');
+        this._benchBody.className = 'debug-bench';
+        this.body.appendChild(this._benchBody);
+
+        const empty = document.createElement('div');
+        empty.className = 'debug-row';
+        empty.innerHTML = '<span class="debug-label">—</span>'
+            + '<span class="debug-value">pas encore lancé</span>';
+        this._benchBody.appendChild(empty);
     }
 
     _paint(force) {
@@ -122,12 +440,25 @@ export class DebugPanel {
             if (force || row.element.textContent !== text) row.element.textContent = text;
             row.line.dataset.level = level;
         }
+
+        const inputs = this.engine.inputs;
+
+        for (const [value, button] of Object.entries(this._delegateButtons)) {
+            const active = String(inputs._delegateOverride) === value;
+            button.classList.toggle('is-on', active);
+        }
+
+        const state = {
+            hand: inputs.enableHands, pose: inputs.enablePose, face: inputs.enableFace
+        };
+        for (const kind of KINDS) {
+            this._detectorButtons[kind].classList.toggle('is-on', state[kind]);
+        }
     }
 
     async _copy(button) {
         const lines = ['JARVIS — diagnostic', new Date().toLocaleString('fr-FR'), ''];
 
-        let current = null;
         for (const section of this._sections()) {
             lines.push(`[${section.title}]`);
             for (const row of section.rows) {
@@ -143,12 +474,21 @@ export class DebugPanel {
             lines.push('');
         }
 
+        if (this._bench) {
+            lines.push('[BANC D\'ESSAI]');
+            for (const kind of KINDS) {
+                lines.push(`  ${LABELS[kind]} : `
+                    + this._benchLine(this._bench.GPU?.[kind], this._bench.CPU?.[kind]));
+            }
+            lines.push('');
+        }
+
         const original = button.textContent;
         try {
             await navigator.clipboard.writeText(lines.join('\n'));
             button.textContent = 'Copié';
         } catch (error) {
-            // Clipboard refusé (contexte non sécurisé, permission) :
+            // Presse-papiers refusé (contexte non sécurisé, permission) :
             // la console reste un chemin de repli toujours disponible.
             console.log(lines.join('\n'));
             button.textContent = 'Voir console';
@@ -179,8 +519,13 @@ export class DebugPanel {
                         }
                     },
                     {
-                        label: 'Délégué demandé',
-                        get: () => diag().delegateAsked || '—'
+                        label: 'Délégué actif',
+                        get: () => {
+                            const asked = diag().delegateAsked || '—';
+                            return inputs()._delegateOverride
+                                ? `${asked} (imposé)`
+                                : `${asked} (détecté)`;
+                        }
                     },
                     {
                         label: 'Chemin d\'inférence',
@@ -192,7 +537,7 @@ export class DebugPanel {
             },
             {
                 title: 'MODÈLES CHARGÉS',
-                rows: ['hand', 'pose', 'face'].map((kind) => ({
+                rows: KINDS.map((kind) => ({
                     label: LABELS[kind],
                     get: () => {
                         const model = diag().models[kind];
@@ -263,14 +608,14 @@ export class DebugPanel {
                             return text;
                         }
                     },
-                    ...['hand', 'pose', 'face'].map((kind) => ({
+                    ...KINDS.map((kind) => ({
                         label: `Coût ${LABELS[kind].toLowerCase()}`,
                         get: () => {
                             const diagnostics = diag();
                             if (diagnostics.samples[kind] === 0) return '—';
 
                             const ms = diagnostics.cost[kind];
-                            const text = `${ms.toFixed(0)} ms`;
+                            const text = `${ms.toFixed(0)} ms (${diagnostics.samples[kind]} analyses)`;
                             if (ms > 120) return { text: `${text} — très lourd`, level: 'bad' };
                             if (ms > 60) return { text, level: 'warn' };
                             return text;
@@ -327,7 +672,23 @@ export class DebugPanel {
     }
 }
 
+const KINDS = ['hand', 'pose', 'face'];
 const LABELS = { hand: 'Mains', pose: 'Pose', face: 'Visage' };
+
+/** Analyses à accumuler avant qu'une moyenne de banc d'essai veuille dire quelque chose. */
+const BENCH_SAMPLES = 8;
+
+/**
+ * Au-delà, on conclut à la lenteur plutôt que d'attendre indéfiniment.
+ * Généreux à dessein : une inférence sur GPU faible dépasse la seconde,
+ * et la première de toutes paie en plus la compilation des shaders.
+ */
+const BENCH_TIMEOUT = 25000;
+
+/** Temps laissé au worker pour prendre en compte le détecteur demandé. */
+const SETTLE_MS = 1500;
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Noms de « cartes graphiques » qui sont en réalité du rendu logiciel. */
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|basic render|software/i;

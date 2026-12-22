@@ -1051,3 +1051,46 @@ h1.glitch {
     #debug-panel { top: 64px; right: 8px; left: 8px; width: auto; }
     .debug-label { width: 112px; }
 }
+
+/* Contrôles de la zone de diagnostic */
+
+.debug-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.debug-chip {
+    font: inherit;
+    font-size: 11px;
+    color: rgba(226, 232, 240, 0.78);
+    background: rgba(148, 163, 184, 0.1);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    border-radius: 3px;
+    padding: 2px 8px;
+    cursor: pointer;
+}
+
+.debug-chip:hover { background: rgba(148, 163, 184, 0.2); }
+.debug-chip:focus-visible { outline: 2px solid #8fa6b8; outline-offset: 1px; }
+
+.debug-chip:disabled {
+    opacity: 0.45;
+    cursor: progress;
+}
+
+/* Un contrôle actif doit se voir sans le chercher */
+.debug-chip.is-on {
+    color: #0b0f14;
+    background: #8fa6b8;
+    border-color: #8fa6b8;
+}
+
+.debug-status {
+    flex: 1 1 100%;
+    color: rgba(226, 232, 240, 0.45);
+    font-size: 11px;
+}
+
+.debug-bench .debug-value { white-space: normal; }

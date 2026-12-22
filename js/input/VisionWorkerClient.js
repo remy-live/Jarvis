@@ -16,6 +16,14 @@ const WARMUP_TIMEOUT = 45000; // première inférence : compilation des shaders
 export class VisionWorkerClient {
     constructor() {
         this.worker = null;
+
+        // Le worker existe avant d'être initialisé : tant qu'il n'a pas
+        // confirmé, lui envoyer une image le fait échouer sur une
+        // configuration encore nulle. Invisible tant que l'initialisation
+        // précédait la boucle de jeu ; un changement de délégué à chaud la
+        // place au beau milieu.
+        this.ready = false;
+
         this.busy = false;
         this._sentAt = 0;
         this._hadResult = false;
@@ -87,6 +95,7 @@ export class VisionWorkerClient {
                 if (msg.type === 'ready') {
                     clearTimeout(timeout);
                     settled = true;
+                    this.ready = true;
                     resolve();
                     return;
                 }
@@ -134,7 +143,7 @@ export class VisionWorkerClient {
 
     /** @param {ImageBitmap} bitmap - transféré, donc zéro copie */
     sendFrame(bitmap, ts) {
-        if (!this.worker || this.isBusy) {
+        if (!this.worker || !this.ready || this.isBusy) {
             bitmap.close();
             return;
         }
@@ -147,6 +156,7 @@ export class VisionWorkerClient {
     dispose() {
         this.worker?.terminate();
         this.worker = null;
+        this.ready = false;
         this.busy = false;
     }
 }
