@@ -419,7 +419,7 @@ Deux leçons de l'écriture de ces tests :
 
 ---
 
-## 7. La porte Kinect — ouverte
+## 7. La porte Kinect — validée sur la borne
 
 Une Kinect One (v2) est disponible, et le mini PC tourne sous **Windows 11**.
 La voie est donc praticable : le squelette de la v2 n'existe que dans le SDK
@@ -490,21 +490,24 @@ WebSocket à 30 Hz.
 
 ### Constaté sur la borne, décembre 2026
 
-Le capteur **fonctionne** sur le mini PC. Quatre faits acquis au passage, qui
-évitent de repayer la mise en route :
+**Le suivi du squelette fonctionne, et il capte bien.** C'est le seul test
+qui décidait du projet : la voie Kinect est validée sur cette machine.
+
+Cinq faits acquis au passage, qui évitent de repayer la mise en route :
 
 - **Le contrôleur USB est un Intel USB 3.10 eXtensible.** C'est la marque qui
   passe : le risque principal de l'opération n'existe pas sur cette machine.
 - **Le SDK 2.0 s'installe et lie son pilote sous Windows 11.** La catégorie
   « Kinect sensor devices » apparaît dans le Gestionnaire de périphériques,
   ce qui suffit à confirmer que le pilote est associé.
-- **Le piège qui a coûté le plus de temps : l'alimentation externe.** Sur
-  l'USB seul, le capteur s'énumère et apparaît dans le Gestionnaire, mais
-  reste *minimalement fonctionnel* — et les applications le déclarent « not
-  connected ». Visible côté système, absent côté application, c'est le
-  symptôme de l'alimentation secteur manquante, jamais du pilote. Le voyant
-  à surveiller est celui du bloc de l'adaptateur, pas celui du capteur, qui
-  reste éteint tant qu'aucune application n'ouvre le capteur.
+- **Aucun voyant ne s'allume sur le capteur au branchement.** Sur la v2, la
+  lumière avant reste éteinte tant qu'aucune application n'ouvre le capteur.
+  Le voyant à surveiller est celui du bloc d'alimentation de l'adaptateur.
+- **Visible côté système mais « not connected » côté application : regarder
+  l'alimentation, pas le pilote.** Microsoft documente que sur l'alimentation
+  USB seule, le capteur s'énumère et reste *minimalement fonctionnel*, et
+  qu'il lui faut le secteur pour l'être pleinement. Ce symptôme en ciseaux
+  est à rapprocher de l'alimentation avant toute piste logicielle.
 - **Le Kinect Configuration Verifier n'est pas un programme.** C'est la
   première entrée dans l'application **SDK Browser v2.0**. Le chercher par
   son nom dans le menu Démarrer ne donne rien et laisse croire à une
