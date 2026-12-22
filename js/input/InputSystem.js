@@ -499,9 +499,15 @@ export class InputSystem {
                 onStatus?.(`ÉTALONNAGE ${delegate}...`);
                 if (!await this.setDelegate(delegate)) { temps[delegate] = null; continue; }
 
-                // Les premières images paient le réveil des modèles : on les
-                // laisse passer avant de compter.
+                // Les premières images paient le réveil des modèles, et bien
+                // plus longtemps que prévu : sur la borne, l'étalonnage
+                // relevait 168 ms et 400 ms là où le régime établi tient en
+                // 9 ms. Attendre neuf cents millisecondes ne suffit pas —
+                // c'est un nombre d'images qu'il faut laisser passer, car
+                // une machine lente en produit d'autant moins.
                 await wait(900);
+                this.resetMeasures();
+                await this._awaitCost('hand', WARMUP_SAMPLES);   // jetées
                 this.resetMeasures();
                 temps[delegate] = await this._awaitCost('hand', samples);
             }
@@ -530,15 +536,15 @@ export class InputSystem {
     async _awaitCost(kind, samples) {
         const deadline = performance.now() + CALIBRATION_TIMEOUT;
 
+        // `diagnostics.cost` est une MOYENNE GLISSANTE du coût d'une
+        // inférence, pas un cumul : la diviser par le nombre de mesures
+        // donnait un chiffre qui rétrécit à mesure qu'on mesure, et sans
+        // rapport avec la durée réelle d'une inférence.
         while (performance.now() < deadline) {
-            if (this.diagnostics.samples[kind] >= samples) {
-                return this.diagnostics.cost[kind] / this.diagnostics.samples[kind];
-            }
+            if (this.diagnostics.samples[kind] >= samples) return this.diagnostics.cost[kind];
             await wait(120);
         }
-        return this.diagnostics.samples[kind]
-            ? this.diagnostics.cost[kind] / this.diagnostics.samples[kind]
-            : null;
+        return this.diagnostics.samples[kind] ? this.diagnostics.cost[kind] : null;
     }
 
     /** Clé de mémorisation : la carte graphique, pas l'utilisateur. */
@@ -1798,6 +1804,7 @@ function detectRenderer() {
 /** Ambre pour le côté gauche de la personne, cyan pour son côté droit. */
 /** Patience maximale pour une mesure d'étalonnage, en millisecondes. */
 const CALIBRATION_TIMEOUT = 12000;
+const WARMUP_SAMPLES = 8;   // images jetées avant de chronométrer
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

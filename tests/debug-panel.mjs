@@ -78,7 +78,7 @@ try {
     if (await panneau()) throw new Error("la touche I n'ouvre pas le panneau");
     console.log('✓ touche I : ouvert');
 
-    const rows = await page.evaluate(() => {
+    const lireTableau = () => page.evaluate(() => {
         const out = [];
         let section = '';
         for (const node of document.querySelectorAll('.debug-section, .debug-row')) {
@@ -92,6 +92,8 @@ try {
         }
         return out;
     });
+
+    let rows = await lireTableau();
 
     if (rows.length < 15) throw new Error(`seulement ${rows.length} lignes`);
 
@@ -107,6 +109,26 @@ try {
     console.log('');
 
     if (mode === 'vision') {
+        // Pendant l'étalonnage du délégué, la borne reconstruit son worker
+        // et remet ses compteurs à zéro : le débit y est nul à juste titre.
+        // Mesurer là n'apprendrait rien sur le régime normal.
+        await page.waitForFunction(() => window.jarvis.inputs.rememberedDelegate() !== null,
+            null, { timeout: 120000 }).catch(() => {});
+        // Le débit n'est publié qu'au bout d'une fenêtre d'une seconde
+        // d'inférences, et le panneau ne se repeint que quatre fois par
+        // seconde : c'est l'AFFICHAGE qu'il faut attendre, pas la valeur
+        // interne, sinon on lit un DOM vieux de deux cent cinquante
+        // millisecondes et on accuse la borne d'un débit nul.
+        await page.waitForFunction(() => {
+            for (const node of document.querySelectorAll('.debug-row')) {
+                if (node.querySelector('.debug-label')?.textContent === 'Débit mesuré') {
+                    return parseFloat(node.querySelector('.debug-value').textContent) > 0;
+                }
+            }
+            return false;
+        }, null, { timeout: 90000 }).catch(() => {});
+        rows = await lireTableau();
+
         const debit = rows.find((row) => row.label === 'Débit mesuré');
         if (!(parseFloat(debit.value) > 0)) throw new Error(`débit mesuré nul : "${debit.value}"`);
         console.log(`✓ débit mesuré non nul : ${debit.value}`);

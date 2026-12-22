@@ -123,7 +123,10 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
     </section>
 
     <section>
-        <h2>Profondeur <span id="depth-etat" class="note" style="margin:0 0 0 6px"></span></h2>
+        <h2>Image analysée <span id="analyse-etat" class="note" style="margin:0 0 0 6px"></span></h2>
+        <canvas id="analyse" width="384" height="288"></canvas>
+        <h2 style="margin:8px 0 5px">Profondeur
+            <span id="depth-etat" class="note" style="margin:0 0 0 6px"></span></h2>
         <canvas id="profondeur" width="512" height="424"></canvas>
     </section>
 
@@ -247,6 +250,8 @@ let debit = { couleur: 0, profondeur: 0 };
 const compte = { couleur: 0, profondeur: 0 };
 const socketsOuverts = { couleur: false, profondeur: false };
 
+const reveils = [];
+
 function brancherFlux(chemin, nom, surBlob) {
     const url = (CONFIG.kinect?.url || 'ws://127.0.0.1:8181').replace(/\/$/, '') + chemin;
     let socket = null;
@@ -280,6 +285,13 @@ function brancherFlux(chemin, nom, surBlob) {
         };
     };
     ouvrir();
+    // Un pont lancé APRÈS la page attendait jusqu'à trente secondes avant
+    // d'être vu : l'espacement protège la console, il ne doit pas retarder
+    // une reprise qu'on demande explicitement.
+    reveils.push(() => {
+        attente = 1000; prevenu = false;
+        if (!socketsOuverts[nom]) { try { socket?.close(); } catch { /* déjà fermé */ } ouvrir(); }
+    });
 }
 
 brancherFlux('/color', 'couleur', (blob) => {
@@ -433,6 +445,8 @@ function boucle(timestamp) {
         fps = imagesVues; imagesVues = 0; derniereSeconde = timestamp;
     }
 
+    surveillerImages();
+
     if (inputs.isReady || inputs.mode === 'fallback') {
         try { inputs.update(timestamp, display); } catch (error) {
             journal(`erreur dans update : ${error.message}`);
@@ -492,12 +506,13 @@ function boucle(timestamp) {
 function majTableaux(joueur) {
     const d = inputs.diagnostics || {};
     const retenu = inputs.rememberedDelegate?.();
-    // Le système d'entrée cumule un coût et un nombre d'échantillons par
-    // modèle : la moyenne se calcule ici, comme le fait l'étalonnage.
+    // `cost` est déjà une moyenne glissante du coût d'UNE inférence. La
+    // diviser par le nombre de mesures — ce que faisait cette page — donnait
+    // un chiffre qui rétrécit à mesure qu'on mesure.
     const cout = (cle) => {
         const n = d.samples?.[cle] || 0;
         if (!n) return 'pas encore mesuré';
-        return `${(d.cost[cle] / n).toFixed(1)} ms (${n} mesures)`;
+        return `${d.cost[cle].toFixed(1)} ms (${n} mesures)`;
     };
 
     remplir($('t-source'), [
@@ -558,6 +573,11 @@ function majTableaux(joueur) {
             st && Math.max(st.x, st.y) > 12 ? 'att' : (st ? 'ok' : '')]
     ]);
 
+    $('analyse-etat').textContent = analyseTaille
+        ? `${analyseTaille}` + (analyseLuminosite !== null
+            ? ` · luminosité ${analyseLuminosite.toFixed(0)}/255`
+            + (analyseLuminosite < 6 ? ' — IMAGE NOIRE' : '') : '')
+        : '— aucune image soumise';
     $('depth-etat').textContent = socketsOuverts.profondeur ? '' : '— pont absent';
     majBandeau();
     $('note-vue').textContent = inputs.mode === 'kinect'
@@ -565,6 +585,47 @@ function majTableaux(joueur) {
         : inputs.mode === 'vision'
             ? 'Flux webcam, points fournis par MediaPipe.'
             : 'Aucune source : souris et clavier.';
+}
+
+// ------------------------------------------- image réellement analysée
+// Ce que la page affiche n'est pas ce que le modèle reçoit : la borne
+// transfère une image réduite, et elle est « consommée » par l'envoi. Sans
+// la voir, on ne peut pas distinguer « le modèle ne trouve personne » de
+// « le modèle reçoit du noir » — deux pannes très différentes qui donnent
+// le même tableau vide.
+const ctxA = $('analyse').getContext('2d');
+let analyseTaille = null;
+let analyseLuminosite = null;
+let analyseVue = 0;
+
+function surveillerImages() {
+    const client = inputs.workerClient;
+    if (!client || client.__espionne) return;
+    client.__espionne = true;
+
+    const envoyer = client.sendFrame.bind(client);
+    client.sendFrame = (bitmap, ts) => {
+        try {
+            const c = $('analyse');
+            if (c.width !== bitmap.width || c.height !== bitmap.height) {
+                c.width = bitmap.width; c.height = bitmap.height;
+            }
+            // Dessiner AVANT l'envoi : le transfert vide l'image.
+            ctxA.drawImage(bitmap, 0, 0);
+            analyseTaille = `${bitmap.width}×${bitmap.height}`;
+            analyseVue++;
+
+            if (analyseVue % 15 === 0) {
+                const d = ctxA.getImageData(0, 0, c.width, c.height).data;
+                let somme = 0; let n = 0;
+                for (let k = 0; k < d.length; k += 4 * 37) {
+                    somme += d[k] + d[k + 1] + d[k + 2]; n++;
+                }
+                analyseLuminosite = somme / n / 3;
+            }
+        } catch { /* une image perdue ne vaut pas d'arrêter le suivi */ }
+        return envoyer(bitmap, ts);
+    };
 }
 
 // -------------------------------------------------------- endurance
@@ -760,6 +821,7 @@ $('relancer').onclick = () => relancer();
 
 async function relancer() {
     journal('relance de la source…');
+    for (const reveiller of reveils) reveiller();
     try { inputs.releaseCamera?.(); } catch { /* sans importance */ }
     inputs.isReady = false;
     inputs._booted = false;

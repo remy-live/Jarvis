@@ -218,6 +218,30 @@ const coutsVus = await page.evaluate(() => {
     const d = window.labo.inputs.diagnostics;
     return Object.fromEntries(['hand', 'pose', 'face'].map((k) => [k, d.samples?.[k] || 0]));
 });
+// Le panneau qui distingue « le modèle ne trouve personne » de « le modèle
+// reçoit du noir ». Sans lui, les deux donnent le même tableau vide, et on
+// perd une soirée à chercher du mauvais côté.
+const analyse = await page.evaluate(() => {
+    const c = document.getElementById('analyse');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let somme = 0; let n = 0;
+    for (let k = 0; k < d.length; k += 4 * 37) { somme += d[k] + d[k + 1] + d[k + 2]; n++; }
+    return {
+        taille: `${c.width}×${c.height}`,
+        luminosite: somme / n / 3,
+        etat: document.getElementById('analyse-etat').textContent
+    };
+});
+if (analyse.luminosite < 6) {
+    throw new Error(`l'image soumise au modèle est noire (${analyse.luminosite.toFixed(1)}/255) `
+        + 'ou le panneau ne la capte pas');
+}
+if (!/\d+×\d+/.test(analyse.etat)) {
+    throw new Error(`le panneau n'annonce pas de dimensions : "${analyse.etat}"`);
+}
+console.log(`✓ image soumise au modèle visible (${analyse.taille}, `
+    + `luminosité ${analyse.luminosite.toFixed(0)}/255)`);
+
 console.log(`✓ coûts relevés en webcam (mains ${coutsVus.hand} · pose ${coutsVus.pose}`
     + ` · visage ${coutsVus.face} mesures)`);
 
