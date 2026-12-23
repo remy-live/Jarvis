@@ -145,6 +145,46 @@ if (apresBascule.droite <= apresBascule.gauche) {
 console.log("✓ l'image suit le miroir du capteur quand il bascule");
 await page.evaluate(() => { window.jarvis.inputs.kinect.mirror = true; });
 
+// --- L'image de fond n'est étirée qu'une fois par image reçue ---
+// « Ce qui fait ramer, c'est aussi l'image de fond, mais fort visiblement. »
+// Le pont couleur envoie neuf images par seconde et le jeu en affiche
+// cinquante : la même image était étirée en plein écran cinq fois de suite.
+const etirements = await page.evaluate(async () => {
+    const inputs = window.jarvis.inputs;
+    inputs.setCameraMode('fullscreen');
+    const ctx = inputs.feedbackCtx;
+    let compte = 0;
+    const vrai = ctx.drawImage.bind(ctx);
+    ctx.drawImage = (...a) => { compte++; return vrai(...a); };
+
+    const avant = inputs.kinect?.colorFrames ?? 0;
+    const t0 = performance.now();
+    let images = 0;
+    await new Promise((res) => {
+        const boucle = () => {
+            images++;
+            if (performance.now() - t0 > 3000) return res();
+            requestAnimationFrame(boucle);
+        };
+        requestAnimationFrame(boucle);
+    });
+    ctx.drawImage = vrai;
+    return { compte, images, recues: (inputs.kinect?.colorFrames ?? 0) - avant };
+});
+
+if (!etirements.images || !etirements.recues) {
+    throw new Error('ni image de jeu ni image couleur pendant la mesure');
+}
+// Une marge : le fantôme, un changement de taille ou le tout premier passage
+// ajoutent quelques étirements légitimes.
+if (etirements.compte > etirements.recues + 10) {
+    throw new Error(`${etirements.compte} étirements plein écran pour seulement `
+        + `${etirements.recues} images reçues en ${etirements.images} images de jeu : `
+        + 'la même image est réétirée pour rien');
+}
+console.log(`✓ fond étiré ${etirements.compte} fois pour ${etirements.recues} images `
+    + `reçues (${etirements.images} images de jeu)`);
+
 if (erreurs.length) throw new Error(`erreurs console : ${erreurs.join(' · ')}`);
 console.log('\n✅ TOUT PASSE');
 await navigateur.close();

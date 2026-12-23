@@ -888,6 +888,29 @@ export class InputSystem {
         // restait seule à l'endroit et tout visait à l'opposé.
         const retourner = !sousKinect || this.kinect?.mirror === false;
 
+        // ON NE REDESSINE QUE S'IL Y A UNE IMAGE NEUVE.
+        //
+        // « Ce qui fait ramer, c'est aussi l'image de fond, mais fort
+        // visiblement. » Le pont couleur envoie NEUF images par seconde —
+        // relevé sur la borne — et cette fonction tournait a chaque image de
+        // jeu, cinquante ou soixante fois par seconde : la même image était
+        // étirée en plein écran cinq fois de suite pour rien. Sur un iGPU qui
+        // partage un canal mémoire unique avec le processeur, un `drawImage`
+        // plein écran est précisément ce qui coûte cher.
+        //
+        // Le canevas garde son contenu entre deux images : ne rien faire le
+        // laisse tel quel, a l'identique. On ne compare donc pas les pixels
+        // mais ce qui les détermine — le numéro de l'image du capteur ou
+        // l'horodatage de la vidéo, la taille du canevas, et l'état fantôme,
+        // qui écrit par-dessus.
+        const empreinte = sousKinect
+            ? (this.kinect?.colorFrames ?? -1)
+            : (this.video?.currentTime ?? -1);
+        const signature = `${empreinte}|${w}x${h}|${retourner}|${Boolean(this.useGhost)}`
+            + `|${source ? 1 : 0}`;
+        if (signature === this._signatureFond) return;
+        this._signatureFond = signature;
+
         ctx.save();
         if (retourner) { ctx.translate(w, 0); ctx.scale(-1, 1); }
         if (source) ctx.drawImage(source, 0, 0, w, h);
