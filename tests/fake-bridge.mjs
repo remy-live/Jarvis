@@ -120,6 +120,11 @@ const VISAGE_INTERMITTENT = process.env.VISAGE_INTERMITTENT === '1';
 // continue. C'est ce regime que ce reglage reproduit, apres cinq secondes.
 const SQUELETTE_MUET = process.env.SQUELETTE_MUET === '1';
 
+// « Ca marque pont Kinect absent ; ca saute en fait. » Le pont a des TROUS
+// passagers, pas une panne : une seconde de silence toutes les quatre, socket
+// ouverte. La borne ne doit pas changer de source pour si peu.
+const SQUELETTE_HOQUET = process.env.SQUELETTE_HOQUET === '1';
+
 // « Haut les mains » : les deux mains a la meme hauteur, a un tremblement
 // pres. C'est le cas ou l'hysteresis spatiale seule lache.
 const MAINS_EGALES = process.env.MAINS_EGALES === '1';
@@ -435,6 +440,7 @@ server.on('upgrade', (req, socket) => {
         // Socket ouverte, messages taris : le squelette seul se tait, la
         // couleur continue. On n'envoie rien plutot que de fermer.
         if (SQUELETTE_MUET && path === '/' && age > 5) return;
+        if (SQUELETTE_HOQUET && path === '/' && age > 3 && (age % 4) >= 3) return;
         socket.write(plan.make(age));
     }, plan.interval);
 

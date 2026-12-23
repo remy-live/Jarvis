@@ -128,6 +128,15 @@ try {
     console.log('\n— pont Kinect relancé : mains intermittentes, nez aberrant, mains a hauteur egale —');
     resultats.push(await suite('pointage & visage', 'tests/pointage.mjs'));
     resultats.push(await suite('bouche ouverte', 'tests/bouche.mjs'));
+
+    // Un pont QUI A DES TROUS, socket ouverte : la borne ne doit ni changer
+    // de source ni afficher de bandeau pour si peu. « Ca marque pont Kinect
+    // absent ; ca saute en fait. »
+    await fermerPont();
+    pont = lancerFond('tests/fake-bridge.mjs', PORT_PONT, { SQUELETTE_HOQUET: '1' });
+    if (!await attendrePort(PORT_PONT, true)) throw new Error('le faux pont n\'a pas redémarré');
+    console.log('\n— pont Kinect relancé : squelette muet une seconde sur quatre —');
+    resultats.push(await suite('pont à trous', 'tests/pont-hoquet.mjs'));
 } finally {
     pont?.kill('SIGTERM');
     serveur?.kill('SIGTERM');

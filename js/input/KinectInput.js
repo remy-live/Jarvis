@@ -162,6 +162,25 @@ const HAND_SWITCH_DELAY = 0.25;
  */
 const RETENUE_VISAGE_S = 2.5;
 
+/**
+ * Au-delà de combien de temps sans message le corps est tenu pour périmé.
+ *
+ * Le pont envoie trente images par seconde : un demi-seconde, c'est une
+ * quinzaine de messages manqués, bien plus qu'un à-coup. Passé ce délai le
+ * squelette disparaît — sans changer de source, donc sans rien faire
+ * clignoter.
+ */
+const CORPS_PERIMES_MS = 500;
+
+/**
+ * Au-delà de combien de temps sans message la source change pour le clavier.
+ *
+ * Bien plus long, parce qu'un changement de source se voit et se subit : à
+ * six cents millisecondes, la borne faisait l'aller-retour à chaque trou du
+ * pont. Cinq secondes, c'est un pont vraiment parti, pas un hoquet.
+ */
+const BASCULE_SOURCE_MS = 5000;
+
 
 const MOUTH_OPEN_DELAY = 0.07;
 const MOUTH_CLOSE_DELAY = 0.20;
@@ -280,17 +299,21 @@ export class KinectInput {
      * capteur et ne jamais rien émettre. On exige du trafic récent.
      */
     get available() {
-        // DEUX SECONDES ÉTAIENT TROP LONGUES.
+        // CE DÉLAI-CI DÉCIDE D'UN CHANGEMENT DE SOURCE : IL DOIT ÊTRE LONG.
         //
-        // « Parfois le squelette bloque complètement mais pas l'image. »
-        // `bodies` ne change qu'à la réception : tant que le pont est tenu
-        // pour disponible, la page rejoue le dernier corps reçu, et le
-        // squelette se fige en place — pendant que l'image couleur, qui passe
-        // par une socket séparée, continue d'arriver.
+        // Descendu a six cents millisecondes, il rendait la borne instable :
+        // « ça marque pont Kinect absent ; ça saute en fait. » Chaque trou du
+        // pont faisait basculer la source sur souris et clavier, puis revenir
+        // — un aller-retour visible, pire que le defaut qu'il corrigeait.
         //
-        // Six cents millisecondes, soit dix-huit messages manqués à trente par
-        // seconde : bien plus qu'un à-coup, bien moins qu'un gel visible.
-        return this.connected && performance.now() - this.lastMessageAt < 600;
+        // Rendre la main au clavier n'a de sens que si le pont est VRAIMENT
+        // parti. Un trou passager se traite autrement : en effaçant le corps
+        // périmé (CORPS_PERIMES_MS), ce qui fait disparaître le squelette sans
+        // toucher à la source ni afficher quoi que ce soit.
+        //
+        // Deux délais, deux rôles. Les avoir confondus m'a fait retirer la
+        // péremption en la croyant redondante : elle ne l'était pas.
+        return this.connected && performance.now() - this.lastMessageAt < BASCULE_SOURCE_MS;
     }
 
     /**
@@ -448,6 +471,21 @@ export class KinectInput {
      * @returns {Array<object>} une entrée par place de joueur
      */
     sample(dt = 1 / 30) {
+        // UN SQUELETTE QUI NE BOUGE PLUS N'EST PAS UN SQUELETTE.
+        //
+        // `this.bodies` ne change qu'à la réception d'un message. Si les
+        // messages cessent un instant — pont occupé, machine saturée — rien ne
+        // le signale et la page rejoue le dernier corps reçu : le squelette se
+        // fige en place, tandis que l'image couleur, qui passe par une socket
+        // séparée, continue d'arriver.
+        //
+        // Un squelette qui DISPARAÎT se voit et s'explique. Un squelette qui
+        // ment, non. Et l'effacer ne change pas la source : rien ne clignote.
+        if (this._corpsRecusA && this.bodies.length
+            && performance.now() - this._corpsRecusA > CORPS_PERIMES_MS) {
+            this.bodies = [];
+        }
+
         const assigned = this._assignSlots();
         return assigned.map((body, index) =>
             this._buildDetection(body, this._buffers[index], dt));
