@@ -532,7 +532,88 @@ export class DebugPanel {
         const inputs = () => this.engine.inputs;
         const diag = () => this.engine.inputs.diagnostics;
 
+        const profil = () => this.engine.profil || {};
+        const ms = (v) => (v > 0 ? `${v.toFixed(1)} ms` : '—');
+
         return [
+            {
+                // OÙ PART LE TEMPS D'UNE IMAGE.
+                //
+                // Trois phases et leur total, en moyenne glissante, plus le
+                // pire cas depuis l'ouverture de la page. À 60 images par
+                // seconde il reste 16,7 ms par image ; à 30, 33 ms. La phase
+                // qui s'en approche est celle qui limite la borne, et c'est
+                // la seule façon de le savoir depuis la machine qui joue.
+                title: 'BUDGET D\'IMAGE',
+                rows: [
+                    {
+                        label: 'image entière',
+                        get: () => {
+                            const p = profil();
+                            const total = p.image || 0;
+                            const budget = total > 0 ? 1000 / total : 0;
+                            return {
+                                text: `${ms(total)} · ${budget.toFixed(0)} i/s au mieux`,
+                                state: total > 33 ? 'bad' : total > 16.7 ? 'warn' : 'good'
+                            };
+                        }
+                    },
+                    {
+                        label: 'entrée (capteur, curseur)',
+                        get: () => ms(profil().entree)
+                    },
+                    { label: 'logique du jeu', get: () => ms(profil().maj) },
+                    {
+                        label: 'dessin',
+                        get: () => {
+                            const p = profil();
+                            return {
+                                text: ms(p.dessin),
+                                state: p.dessin > 12 ? 'warn' : 'good'
+                            };
+                        }
+                    },
+                    {
+                        // LA LIGNE QUI DÉSIGNE LE COUPABLE.
+                        //
+                        // Les appels du canvas 2D sont ASYNCHRONES : ils
+                        // partent dans la file du GPU, et `performance.now()`
+                        // rend la main avant que le GPU n'ait peint. Le total
+                        // ci-dessus ne compte donc que le travail du fil
+                        // principal, et il peut rester petit pendant que la
+                        // borne rame.
+                        //
+                        // D'où cette comparaison, qui tranche : l'écart entre
+                        // le temps réel d'une image et le travail mesuré. S'il
+                        // est faible, le temps part dans le JavaScript et c'est
+                        // à corriger dans le code ; s'il est gros, il part dans
+                        // le GPU — compositing, remplissage, flous — et aucune
+                        // optimisation de logique n'y changera rien.
+                        label: 'hors boucle (GPU, compositing)',
+                        get: () => {
+                            const total = profil().image || 0;
+                            const fps = this.engine.stats?.fps || 0;
+                            if (!fps || !total) return '—';
+                            const reel = 1000 / fps;
+                            const dehors = reel - total;
+                            return {
+                                text: `${ms(Math.max(0, dehors))} sur ${ms(reel)} `
+                                    + `(${((dehors / reel) * 100).toFixed(0)} %)`,
+                                state: dehors > reel * 0.6 ? 'bad'
+                                    : dehors > reel * 0.35 ? 'warn' : 'good'
+                            };
+                        }
+                    },
+                    {
+                        label: 'pire image vue',
+                        get: () => {
+                            const p = profil();
+                            return `${ms(p.imagePire)} (entrée ${ms(p.entreePire)} · `
+                                + `jeu ${ms(p.majPire)} · dessin ${ms(p.dessinPire)})`;
+                        }
+                    }
+                ]
+            },
             {
                 title: 'MACHINE',
                 rows: [

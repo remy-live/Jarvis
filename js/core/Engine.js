@@ -26,6 +26,9 @@ export class Engine {
         this.inputs = inputs;
         this.registry = Registry;
 
+        /** Budget d'image par phase, en millisecondes (moyenne glissante). */
+        this.profil = {};
+
         this.isRunning = false;
         this.currentState = null;
         this.config = { playerCount: 1 };
@@ -215,6 +218,20 @@ export class Engine {
     //  BOUCLE PRINCIPALE
     // ==========================================================
 
+    /**
+     * Moyenne glissante d'une phase, en millisecondes.
+     *
+     * Glissante et non cumulée : ce qu'on cherche est le coût d'UNE image
+     * telle qu'elle se présente maintenant, pas une somme depuis le
+     * démarrage, et une moyenne lisse les à-coups d'une image isolée sans
+     * masquer une dérive.
+     */
+    _mesurerPhase(nom, ms) {
+        const avant = this.profil[nom] || 0;
+        this.profil[nom] = avant ? avant * 0.9 + ms * 0.1 : ms;
+        if (ms > (this.profil[`${nom}Pire`] || 0)) this.profil[`${nom}Pire`] = ms;
+    }
+
     loop(timestamp) {
         if (!this.isRunning) return;
         requestAnimationFrame((t) => this.loop(t));
@@ -224,14 +241,39 @@ export class Engine {
 
         const dt = Math.min(this.clock.getDelta(), CONFIG.engine.maxDelta);
 
+        // CHRONOMÈTRE PAR PHASE.
+        //
+        // « Avec mon mini PC aucun jeu ne fonctionne bien », alors que la
+        // zone de diagnostic répond bien : l'entrée n'est donc pas en cause,
+        // et toutes les pistes examinées se sont révélées sobres — le rendu
+        // 3D ne dessine rien, la capture sort aussitôt, le canvas est en
+        // pixels CSS, l'image du capteur fait 480×270. Impossible d'en
+        // décider depuis une machine sans GPU : seule la borne peut dire où
+        // part son temps, et c'est ce que ces quatre mesures rapportent.
+        //
+        // Le coût du chronomètre lui-même est négligeable — quatre appels à
+        // `performance.now()`, que le navigateur sert en quelques dizaines de
+        // nanosecondes — et il tourne en permanence pour que la touche I
+        // n'ait jamais à attendre.
+        const tEntree = performance.now();
+
         try {
             this.inputs.update(timestamp, this.display);
             this.cursor.update();
             this.capture.update(dt);
 
+            const tMaj = performance.now();
             this.display.beginFrame();
             this.currentState?.update?.(dt);
+
+            const tDessin = performance.now();
             this.currentState?.render?.(this.display);
+
+            const tFin = performance.now();
+            this._mesurerPhase('entree', tMaj - tEntree);
+            this._mesurerPhase('maj', tDessin - tMaj);
+            this._mesurerPhase('dessin', tFin - tDessin);
+            this._mesurerPhase('image', tFin - tEntree);
 
             // La capture lit les canvas ici : après le rendu du jeu, avant
             // les surcouches de debug et avant que le navigateur ne vide le
