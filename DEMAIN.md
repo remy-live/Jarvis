@@ -66,8 +66,7 @@ changer de page.
 | `C` | photo |
 | `R` | vidéo |
 | `K` | bascule Kinect / webcam |
-| `I` | ouvre le diagnostic — la section **BUDGET D'IMAGE** dit où part le temps |
-| `I` | panneau de diagnostic |
+| `I` | diagnostic — la section **BUDGET D'IMAGE** dit où part le temps |
 
 En mode Kinect, le retour vidéo montre **l'image du capteur** : on se voit,
 donc on sait où l'on se tient. Elle n'est volontairement pas miroitée —
