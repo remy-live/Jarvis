@@ -263,6 +263,14 @@ export class Engine {
             this.capture.update(dt);
 
             const tMaj = performance.now();
+            // Le calque 3D ne s'affiche que s'il sert. Vérifié a CHAQUE image
+            // et non une fois au lancement : les deux jeux qui s'en servent
+            // posent leurs lumières après `enter()`, si bien qu'un contrôle
+            // unique les trouvait vides et masquait leur calque — ils ne
+            // dessinaient plus rien du tout. La vérification se réduit a lire
+            // la longueur d'un tableau et a la comparer.
+            this.display.majCalque3d();
+
             this.display.beginFrame();
             this.currentState?.update?.(dt);
 

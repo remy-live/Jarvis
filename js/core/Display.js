@@ -25,13 +25,37 @@ export class Display {
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
         this.camera.position.z = 5;
 
+        // ANTIALIASING COUPÉ : CHROME LUI-MÊME LE DÉCONSEILLE ICI.
+        //
+        // Le chrome://gpu de la borne porte deux contournements appliqués
+        // d'office à son iGPU : « On Intel GPUs MSAA performance is not
+        // acceptable » (msaa_is_slow) et « 8x MSAA for WebGL contexts is slow
+        // on Win Intel » (max_msaa_sample_count_4). Demander l'antialiasing
+        // sur un canvas plein écran, c'est donc payer un tampon multiéchantillé
+        // que le pilote traite mal — et deux jeux sur dix-sept seulement
+        // dessinent en 3D.
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.threeCanvas,
-            antialias: true,
+            antialias: false,
             alpha: true // indispensable : on voit la webcam derrière
         });
         // Au-delà de 2, le gain visuel est nul et le coût GPU double
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+        /**
+         * Le calque 3D n'existe que pour les jeux qui s'en servent.
+         *
+         * MESURE DE LA BORNE : 1,3 ms de travail mesuré pour 50 ms par image,
+         * soit 97 % du temps hors de la boucle, AUCUN modèle charge et la
+         * Kinect en source. Ce n'est ni la détection ni la logique : c'est la
+         * composition de l'écran. Or ce canvas couvre tout l'écran, en
+         * 2560×1440 sur un affichage a 300 %, et quinze jeux sur dix-sept n'y
+         * produisent AUCUN appel de dessin — vérifié : `renderer.info` reste a
+         * zéro. Le navigateur n'en compose pas moins un calque plein écran a
+         * chaque image.
+         */
+        this.scene3dUtilisee = false;
+        this.threeCanvas.style.display = 'none';
 
         this.virtW = 0;
         this.virtH = 0;
@@ -110,9 +134,24 @@ export class Display {
         this.ctx.clearRect(0, 0, this.virtW, this.virtH);
     }
 
+    /**
+     * Le jeu courant se sert-il de la scène 3D ?
+     *
+     * Appelé après `setup()`, quand le jeu a pose ses lumières et ses objets.
+     * Un jeu qui n'en met aucun n'a pas besoin du calque, et le masquer
+     * épargne au navigateur la composition d'une surface plein écran.
+     */
+    majCalque3d() {
+        const utilisee = this.scene.children.length > 0;
+        if (utilisee === this.scene3dUtilisee) return utilisee;
+        this.scene3dUtilisee = utilisee;
+        this.threeCanvas.style.display = utilisee ? '' : 'none';
+        return utilisee;
+    }
+
     /** Rendu 3D + nettoyage 2D (utilisé lors des changements de scène). */
     clear() {
-        this.renderer.render(this.scene, this.camera);
+        if (this.scene3dUtilisee) this.renderer.render(this.scene, this.camera);
         this.beginFrame();
     }
 
