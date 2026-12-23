@@ -491,6 +491,18 @@ function suivreStabilite(joueur) {
 
 // -------------------------------------------------------------- rendu
 const fournis = { pose: 0, hand: 0, face: 0 };
+
+/**
+ * TROUS DE LA TRAME VISAGE.
+ *
+ * « Les points verts du visage clignotent un peu parfois mais ne bougent
+ * pas. » Le pont garde la dernière trame 400 ms puis la jette : au-delà, le
+ * masque disparaît tout entier, et c'est ce que l'on voit clignoter. Mais
+ * rallonger cette retenue se paie en expressions figées, et le pont ne se
+ * recompile pas depuis ici — alors on compte d'abord, on tranchera ensuite
+ * sur des chiffres.
+ */
+const trousVisage = { nombre: 0, plusLong: 0, absentDepuis: 0, debut: 0 };
 let fps = 0; let imagesVues = 0; let derniereSeconde = performance.now();
 
 function remplir(table, paires) {
@@ -581,6 +593,23 @@ function boucle(timestamp) {
         : 0;
     fournis.hand = couches.hand
         ? tracerPoints(joueur?.hand?.raw, '#ffb648', 3, DOIGTS, mainsMiroitees) : 0;
+    // Un trou commence quand la trame disparaît et finit quand elle revient.
+    const visagePresent = Boolean(joueur?.face?.raw);
+    const maintenant = performance.now();
+    if (!visagePresent) {
+        if (!trousVisage.debut) trousVisage.debut = maintenant;
+        trousVisage.absentDepuis = maintenant - trousVisage.debut;
+    } else if (trousVisage.debut) {
+        const duree = maintenant - trousVisage.debut;
+        // Sous deux images, c'est le rythme normal du capteur, pas un trou.
+        if (duree > 60) {
+            trousVisage.nombre++;
+            trousVisage.plusLong = Math.max(trousVisage.plusLong, duree);
+        }
+        trousVisage.debut = 0;
+        trousVisage.absentDepuis = 0;
+    }
+
     fournis.face = couches.face
         ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null, mainsMiroitees) : 0;
 
@@ -719,6 +748,10 @@ function majTableaux(joueur) {
 
     const m = joueur?.face;
     remplir($('t-visage'), [
+        ['trous de la trame', trousVisage.nombre
+            ? `${trousVisage.nombre} — le plus long ${trousVisage.plusLong.toFixed(0)} ms`
+              + (trousVisage.absentDepuis ? ` · absent depuis ${trousVisage.absentDepuis.toFixed(0)} ms` : '')
+            : 'aucun', trousVisage.plusLong > 400 ? 'att' : 'ok'],
         ['visage suivi', m ? 'oui' : 'non', m ? 'ok' : 'att'],
         ['bouche ouverte', Number.isFinite(m?.mouthOpen) ? m.mouthOpen.toFixed(3) : '—',
             (m?.mouthOpen ?? 0) > 0.24 ? 'ok' : ''],
