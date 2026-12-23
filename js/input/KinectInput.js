@@ -145,6 +145,17 @@ const HAND_SWITCH_MARGIN = 0.03;
  */
 const HAND_SWITCH_DELAY = 0.25;
 
+/**
+ * Durées de confirmation du verdict de bouche, en secondes.
+ *
+ * Inégales à dessein : ouvrir la bouche est le geste de jeu et doit répondre
+ * tout de suite, deux images suffisent à écarter un faux positif isolé. La
+ * refermer peut attendre un peu plus, car c'est ce délai qui empêche une
+ * bouche ouverte de se refermer au milieu d'une bouchée.
+ */
+const MOUTH_OPEN_DELAY = 0.07;
+const MOUTH_CLOSE_DELAY = 0.20;
+
 function newFaceFilters() {
     return {
         cx: new OneEuroFilter({ minCutoff: 0.8, beta: 0.012 }),
@@ -234,6 +245,8 @@ export class KinectInput {
             spansRetenus: [],
             candidat: null,
             depuis: 0,
+            bouche: false,
+            boucheDepuis: 0,
             side: null,
             spans: [],
             ratios: []
@@ -453,6 +466,8 @@ export class KinectInput {
             this._buffers[free].side = null;
             this._buffers[free].candidat = null;
             this._buffers[free].depuis = 0;
+            this._buffers[free].bouche = false;
+            this._buffers[free].boucheDepuis = 0;
             this._buffers[free].ancreTete = null;
             this._buffers[free].dernierPointage = null;
             this._buffers[free].spansRetenus = [];
@@ -771,7 +786,53 @@ export class KinectInput {
         // Grimaces exige pour valider la bouche ouverte. La hauteur valant
         // quatre écarts d'yeux, 0,9 n'en donnait que 0,225 : la grimace
         // était inatteignable. 1,3 laisse une marge franche.
-        const mouthOpen = dit('mouthOpen');
+        // LE VERDICT DE BOUCHE VACILLE, IL FAUT LE TENIR.
+        //
+        // La Kinect ne mesure pas l'écartement des lèvres : elle répond oui,
+        // non, peut-être ou inconnu, et son avis change d'une image à l'autre
+        // autour du seuil. Les jeux, eux, lisent une GÉOMÉTRIE — Noisettes
+        // compare l'écart des points 13 et 14 à la hauteur du visage — et ce
+        // sont ces points que nous posons d'après le verdict. Un avis qui
+        // papillonne devient donc une bouche qui s'ouvre et se ferme toute
+        // seule : « le mange-noisette a du mal à voir la bouche ouverte et la
+        // bouche fermée ».
+        //
+        // Deux délais, volontairement inégaux. L'ouverture doit rester vive,
+        // puisque c'est le geste de jeu ; la fermeture peut attendre un peu
+        // plus, car c'est elle qui coupe une bouche ouverte à tort.
+        // UN COMPTEUR QUI S'ACCUMULE ET DÉCROÎT, PAS UNE SÉRIE CONTINUE.
+        //
+        // Trois pièges se sont succédé ici, et chacun s'est vu à la mesure.
+        //
+        // « Peut-être » traité comme un oui — ce qu'il est ailleurs, pour les
+        // grimaces, et à juste titre : une grimace hésitante reste une
+        // grimace. Mais ici le verdict pose une GÉOMÉTRIE que les jeux
+        // mesurent, et chaque hésitation ouvrait la bouche.
+        //
+        // Puis « peut-être » remettant le compteur à zéro : il effaçait alors
+        // tout progrès vers la fermeture. Le pont envoyait pourtant « non »
+        // une image sur deux, et la bouche restait ouverte 394 images sur 400.
+        //
+        // Enfin une série CONTINUE d'avis concordants, qu'un seul avis
+        // contraire suffisait à rompre — or le capteur en intercale sans
+        // cesse. Le compteur monte donc sur chaque avis franc qui contredit
+        // l'état, décroît sur chaque avis qui le confirme, et ne bouge pas sur
+        // un « peut-être ». Le bruit s'annule, un vrai changement l'emporte.
+        const avis = face.mouthOpen;
+        if (avis === 'yes' || avis === 'no') {
+            const voulu = avis === 'yes';
+            if (voulu !== buffer.bouche) {
+                buffer.boucheDepuis += dt;
+                if (buffer.boucheDepuis >= (voulu ? MOUTH_OPEN_DELAY : MOUTH_CLOSE_DELAY)) {
+                    buffer.bouche = voulu;
+                    buffer.boucheDepuis = 0;
+                }
+            } else {
+                buffer.boucheDepuis = Math.max(0, buffer.boucheDepuis - dt);
+            }
+        }
+
+        const mouthOpen = buffer.bouche;
         const gap = mouthOpen ? 1.3 : 0.06;
         place(13, 0, 0.85 - gap / 2);
         place(14, 0, 0.85 + gap / 2);

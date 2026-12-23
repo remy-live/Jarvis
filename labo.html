@@ -97,6 +97,7 @@ td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
     <button id="relancer">relancer la source</button>
     <button id="miroir" aria-pressed="true">miroir</button>
     <button id="etalonner">réétalonner le délégué</button>
+    <button id="mains-2" aria-pressed="false">2 mains</button>
     <button id="forcer-cpu">forcer CPU</button>
     <button id="forcer-gpu">forcer GPU</button>
     <button id="copier">copier le rapport</button>
@@ -984,6 +985,27 @@ async function relancer() {
     inputs._booted = false;
     await demarrerSource();
 }
+
+// UNE MAIN OU DEUX.
+//
+// Le nombre de mains suivies par MediaPipe suit le nombre de JOUEURS :
+// `numHands` vaut `trackedPlayers`, et la borne en déclare un par défaut.
+// « MediaPipe ne voit qu'une main » n'est donc pas une panne, c'est ce
+// réglage — voulu en jeu, où le pointeur est une main et où chaque modèle
+// coûte cher, mais gênant dans un laboratoire où l'on veut justement voir
+// ce que le capteur sait faire.
+//
+// Le bouton permet de comparer, coût compris : demander deux mains double
+// le travail du modèle, et la ligne « coût mains » le dira.
+let deuxMains = false;
+$('mains-2').onclick = () => {
+    deuxMains = !deuxMains;
+    $('mains-2').setAttribute('aria-pressed', String(deuxMains));
+    inputs.setPlayerCount(deuxMains ? 2 : 1);
+    inputs.resetMeasures?.();
+    journal(`${deuxMains ? 'deux' : 'une'} main(s) demandée(s) — `
+        + 'laissez tourner dix secondes puis relisez le coût');
+};
 
 // FORCER LE DÉLÉGUÉ À LA MAIN.
 //

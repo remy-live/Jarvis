@@ -222,6 +222,24 @@ if (!await page.evaluate(() => window.labo.inputs.enableFace)) {
 }
 console.log('✓ le rallumer le relance');
 
+// --- 2 quinquies. Le laboratoire peut demander deux mains ---
+// `numHands` suit le nombre de joueurs, et la borne en déclare un : « MediaPipe
+// ne voit qu'une main ». Ce n'est pas une panne, mais le laboratoire doit
+// pouvoir en demander deux pour montrer ce que le capteur sait faire.
+const mainsAvant = await page.evaluate(() => window.labo.inputs.trackedPlayers);
+await page.click('#mains-2');
+await page.waitForTimeout(500);
+const mainsApres = await page.evaluate(() => window.labo.inputs.trackedPlayers);
+if (mainsAvant !== 1 || mainsApres !== 2) {
+    throw new Error(`nombre de mains ${mainsAvant} → ${mainsApres}, attendu 1 → 2`);
+}
+await page.click('#mains-2');
+await page.waitForTimeout(500);
+if (await page.evaluate(() => window.labo.inputs.trackedPlayers) !== 1) {
+    throw new Error('le bouton ne revient pas à une main');
+}
+console.log('✓ le laboratoire bascule entre une et deux mains');
+
 // --- 3. La profondeur est bien dessinée, pas seulement reçue ---
 const profondeurDessinee = await page.evaluate(() => {
     const c = document.getElementById('profondeur');

@@ -105,6 +105,11 @@ const COU_INSTABLE = process.env.COU_INSTABLE === '1';
 // qui donne le centre du masque, tout ce qui en depend part dans le coin.
 const NEZ_INVALIDE = process.env.NEZ_INVALIDE === '1';
 
+// La Kinect ne mesure pas l'ecartement des levres : elle repond oui, non,
+// peut-etre ou inconnu, et son avis change d'une image a l'autre autour du
+// seuil. C'est ce papillonnement que ce reglage reproduit.
+const BOUCHE_VACILLANTE = process.env.BOUCHE_VACILLANTE === '1';
+
 // « Haut les mains » : les deux mains a la meme hauteur, a un tremblement
 // pres. C'est le cas ou l'hysteresis spatiale seule lache.
 const MAINS_EGALES = process.env.MAINS_EGALES === '1';
@@ -152,7 +157,13 @@ function face(time) {
     const dy = (ecart * deforme * Math.sin(rad)) / Y_SQUARE;
 
     const resultat = {
-        mouthOpen: phase === 1 ? 'yes' : 'no',
+        // Vacillant : l'avis change presque a chaque image, comme le fait le
+        // capteur autour de son seuil. La bouche doit rester OUVERTE dans la
+        // phase 1 et FERMEE ailleurs, malgre ce bruit.
+        mouthOpen: BOUCHE_VACILLANTE
+            ? (Math.floor(time * 25) % 3 === 0 ? (phase === 1 ? 'no' : 'maybe')
+                                               : (phase === 1 ? 'yes' : 'no'))
+            : (phase === 1 ? 'yes' : 'no'),
         mouthMoved: phase === 1 ? 'yes' : 'no',
         leftEyeClosed: phase === 2 ? 'yes' : 'no',
         rightEyeClosed: phase === 2 ? 'maybe' : 'no',
