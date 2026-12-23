@@ -369,7 +369,33 @@ try {
     }
     console.log('✓ aucune erreur console');
 
-    console.log('\n✅ TOUT PASSE');
+    // --- Couper une famille n'enlève rien sous Kinect ---
+// Les drapeaux épargnent une INFÉRENCE : la Kinect calcule tout dans le pont
+// quoi qu'on demande. Après un détour par la webcam, le laboratoire gardait
+// « modèles actifs : pose » et le rapport annonçait « main : 0 / 21 · visage :
+// 0 / 468 » alors que le capteur envoyait les deux — un réglage de
+// performance devenu une panne apparente.
+await page.evaluate(() => window.jarvis.inputs.setActiveTrackers(
+    { hands: false, face: false, pose: true }));
+await page.waitForTimeout(1200);
+
+const malgreCoupure = await page.evaluate(() => {
+    const j = window.jarvis.inputs.players[0];
+    return {
+        main: j?.hand?.raw?.length || 0,
+        visage: j?.face?.raw?.length || 0,
+        pose: j?.pose?.raw?.length || 0
+    };
+});
+if (!malgreCoupure.main || !malgreCoupure.visage) {
+    throw new Error('familles coupées sous Kinect : '
+        + `main ${malgreCoupure.main} · visage ${malgreCoupure.visage} `
+        + '— le pont les envoie pourtant');
+}
+console.log(`✓ sous Kinect, couper une famille n'enlève rien `
+    + `(main ${malgreCoupure.main} · visage ${malgreCoupure.visage} points)`);
+
+console.log('\n✅ TOUT PASSE');
 } finally {
     await browser.close();
 }

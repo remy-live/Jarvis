@@ -747,10 +747,31 @@ export class InputSystem {
     _applyDetections(detections, type, display, dt, p1, p2) {
         const targets = [p1, p2];
 
+        // COUPER UNE FAMILLE N'A DE SENS QUE POUR MEDIAPIPE.
+        //
+        // Ces drapeaux existent pour épargner une INFÉRENCE : sous MediaPipe,
+        // un modèle de moins rend son rythme aux autres, et c'est le levier
+        // le plus direct contre la lenteur. Mais la Kinect, elle, calcule
+        // tout dans le pont quoi qu'on demande : couper une famille
+        // n'économise rien du tout et ne fait que cacher des données déjà
+        // produites.
+        //
+        // Le laboratoire l'a montré sans ambiguïté. Après un passage en
+        // webcam où les calques avaient été essayés un à un, le retour en
+        // Kinect gardait le dernier réglage — « modèles actifs : pose » — et
+        // le rapport annonçait « main : 0 / 21 » et « visage : 0 / 468 »
+        // alors que le capteur envoyait les deux, avec « visage suivi : oui »
+        // deux lignes plus bas. Un réglage de performance devenu une panne
+        // apparente.
+        const toutFournir = type === 'kinect';
+        const veutMains = toutFournir || this.enableHands;
+        const veutPose = toutFournir || this.enablePose;
+        const veutVisage = toutFournir || this.enableFace;
+
         // Ces sources produisent des données neuves à chaque frame
-        if (this.enableHands) this.versions.hand++;
-        if (this.enablePose) this.versions.pose++;
-        if (this.enableFace) this.versions.face++;
+        if (veutMains) this.versions.hand++;
+        if (veutPose) this.versions.pose++;
+        if (veutVisage) this.versions.face++;
 
         detections.forEach((det, i) => {
             if (!det.active) return;
@@ -768,7 +789,7 @@ export class InputSystem {
             // diagnostic doit pouvoir distinguer « immobile » de « suivi ».
             if (det.pointageFrais !== undefined) target.pointageFrais = det.pointageFrais;
 
-            if (this.enablePose && det.pose) {
+            if (veutPose && det.pose) {
                 target.pose = { raw: det.pose };
                 target.poseLandmarks = this._mirror(target.id, det.pose);
             }
@@ -776,11 +797,11 @@ export class InputSystem {
             // Une source peut n'avoir aucun visage à offrir — c'est le cas
             // de la trame « corps » de la Kinect. Poser un objet vide ferait
             // croire aux jeux qu'un visage est suivi.
-            if (this.enableFace && det.face) {
+            if (veutVisage && det.face) {
                 target.face = { raw: det.face, mouthOpen: det.mouthOpen, nose: { x: target.x, y: target.y } };
             }
 
-            if (this.enableHands && det.hand) {
+            if (veutMains && det.hand) {
                 target.hand = { raw: det.hand, x: pos.x, y: pos.y };
                 target.indexTip = { x: target.x, y: target.y };
 
