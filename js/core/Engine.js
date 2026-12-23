@@ -241,6 +241,23 @@ export class Engine {
 
         const dt = Math.min(this.clock.getDelta(), CONFIG.engine.maxDelta);
 
+        // LE VRAI INTERVALLE, QUE `dt` NE DIT PAS.
+        //
+        // `dt` est plafonné a `maxDelta`, soit 1/20 de seconde : c'est
+        // indispensable a la logique des jeux, qu'un a-coup ne doit pas faire
+        // sauter. Mais toute mesure de cadence fondee dessus ment des que les
+        // images passent sous ce plafond — `images / somme(dt)` vaut alors
+        // exactement 20, que la borne tourne a 15, a 10 ou a 5. C'est ce qui
+        // s'est produit : deux rapports de suite annoncant « 20 i/s » et
+        // « 50,0 ms » au dixieme pres, chiffres bien trop ronds pour une
+        // saturation reelle.
+        //
+        // L'horodatage de `requestAnimationFrame`, lui, n'est plafonne par
+        // rien.
+        const reel = this._dernierHorodatage ? timestamp - this._dernierHorodatage : 0;
+        this._dernierHorodatage = timestamp;
+        if (reel > 0 && reel < 2000) this._mesurerPhase('reel', reel);
+
         // CHRONOMÈTRE PAR PHASE.
         //
         // « Avec mon mini PC aucun jeu ne fonctionne bien », alors que la

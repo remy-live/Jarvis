@@ -591,10 +591,13 @@ export class DebugPanel {
                         // optimisation de logique n'y changera rien.
                         label: 'hors boucle (GPU, compositing)',
                         get: () => {
-                            const total = profil().image || 0;
-                            const fps = this.engine.stats?.fps || 0;
-                            if (!fps || !total) return '—';
-                            const reel = 1000 / fps;
+                            const p = profil();
+                            const total = p.image || 0;
+                            // L'intervalle MESURE, et non 1000 divise par un
+                            // compteur d'images lui-meme fonde sur un `dt`
+                            // plafonne : ce calcul-la rendait toujours 50 ms.
+                            const reel = p.reel || 0;
+                            if (!reel || !total) return '—';
                             const dehors = reel - total;
                             return {
                                 text: `${ms(Math.max(0, dehors))} sur ${ms(reel)} `

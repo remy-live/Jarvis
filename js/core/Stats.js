@@ -22,10 +22,23 @@ export class Stats {
     }
 
     render(ctx, dt) {
-        // La moyenne tourne en permanence : elle est juste dès l'affichage
+        // LA CADENCE SE MESURE A L'HORLOGE, PAS SUR `dt`.
+        //
+        // `dt` est plafonné a `maxDelta` — 1/20 de seconde — pour qu'un
+        // a-coup ne fasse pas sauter la logique des jeux. Diviser le nombre
+        // d'images par la somme de ces `dt` donnait donc EXACTEMENT 20 des
+        // que les images passaient sous le plafond, que la borne tourne a 15,
+        // a 10 ou a 5. Deux rapports de la borne ont ainsi annoncé « 20 i/s »
+        // et « 50,0 ms » au dixième près, et j'en ai conclu a tort que le
+        // compositeur saturait : le chiffre était une constante déguisée.
+        //
+        // `performance.now()` ne connaît aucun plafond.
         this._frames++;
-        this._accumulator += dt;
-        this._frameMs = this._frameMs * 0.9 + dt * 1000 * 0.1;
+        const maintenant = performance.now();
+        const ecoule = this._horodatage ? (maintenant - this._horodatage) / 1000 : dt;
+        this._horodatage = maintenant;
+        this._accumulator += ecoule;
+        this._frameMs = this._frameMs * 0.9 + ecoule * 1000 * 0.1;
 
         if (this._accumulator >= 0.5) {
             this.fps = Math.round(this._frames / this._accumulator);
