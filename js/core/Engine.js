@@ -315,6 +315,12 @@ export class Engine {
             this.quality.update(dt, this.stats.fps, this.inputs.lastInferenceMs);
             const notice = this.quality.takeNotice();
             if (notice) this.header.flashNotice(notice);
+
+            // Un changement de source se voit a l ecran, pas seulement dans
+            // la console : le repli synthetise un squelette immobile, qui
+            // passe sinon pour un plantage.
+            const avisSource = this.inputs.prendreAvisSource?.();
+            if (avisSource) this.header.flashNotice(avisSource);
         } catch (error) {
             // Un jeu qui plante ne doit pas figer toute la borne
             console.error('❌ Erreur dans la boucle de jeu :', error);

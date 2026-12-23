@@ -115,6 +115,11 @@ const BOUCHE_VACILLANTE = process.env.BOUCHE_VACILLANTE === '1';
 // regime - presence six secondes, absence deux - pour eprouver la retenue.
 const VISAGE_INTERMITTENT = process.env.VISAGE_INTERMITTENT === '1';
 
+// « Parfois le squelette bloque completement mais pas l'image. » La socket
+// reste OUVERTE, les messages du squelette cessent, et le flux couleur
+// continue. C'est ce regime que ce reglage reproduit, apres cinq secondes.
+const SQUELETTE_MUET = process.env.SQUELETTE_MUET === '1';
+
 // « Haut les mains » : les deux mains a la meme hauteur, a un tremblement
 // pres. C'est le cas ou l'hysteresis spatiale seule lache.
 const MAINS_EGALES = process.env.MAINS_EGALES === '1';
@@ -426,7 +431,11 @@ server.on('upgrade', (req, socket) => {
             clearInterval(timer);
             return;
         }
-        socket.write(plan.make((Date.now() - started) / 1000));
+        const age = (Date.now() - started) / 1000;
+        // Socket ouverte, messages taris : le squelette seul se tait, la
+        // couleur continue. On n'envoie rien plutot que de fermer.
+        if (SQUELETTE_MUET && path === '/' && age > 5) return;
+        socket.write(plan.make(age));
     }, plan.interval);
 
     // « close » et « error » arrivent tous deux : sans ce verrou, le

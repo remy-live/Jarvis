@@ -162,6 +162,7 @@ const HAND_SWITCH_DELAY = 0.25;
  */
 const RETENUE_VISAGE_S = 2.5;
 
+
 const MOUTH_OPEN_DELAY = 0.07;
 const MOUTH_CLOSE_DELAY = 0.20;
 
@@ -279,7 +280,17 @@ export class KinectInput {
      * capteur et ne jamais rien émettre. On exige du trafic récent.
      */
     get available() {
-        return this.connected && performance.now() - this.lastMessageAt < 2000;
+        // DEUX SECONDES ÉTAIENT TROP LONGUES.
+        //
+        // « Parfois le squelette bloque complètement mais pas l'image. »
+        // `bodies` ne change qu'à la réception : tant que le pont est tenu
+        // pour disponible, la page rejoue le dernier corps reçu, et le
+        // squelette se fige en place — pendant que l'image couleur, qui passe
+        // par une socket séparée, continue d'arriver.
+        //
+        // Six cents millisecondes, soit dix-huit messages manqués à trente par
+        // seconde : bien plus qu'un à-coup, bien moins qu'un gel visible.
+        return this.connected && performance.now() - this.lastMessageAt < 600;
     }
 
     /**
@@ -372,6 +383,7 @@ export class KinectInput {
             try {
                 const data = JSON.parse(event.data);
                 this.bodies = Array.isArray(data.bodies) ? data.bodies : [];
+                this._corpsRecusA = performance.now();
                 this.lastMessageAt = performance.now();
                 this.messageCount++;
             } catch (error) {

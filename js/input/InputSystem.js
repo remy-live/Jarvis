@@ -396,6 +396,13 @@ export class InputSystem {
      * Active uniquement les IA nécessaires au jeu courant.
      * Chaque détecteur désactivé, c'est ~30 % de CPU en moins.
      */
+    /** Avis de changement de source, à afficher une fois puis à oublier. */
+    prendreAvisSource() {
+        const avis = this._avisSource;
+        this._avisSource = null;
+        return avis;
+    }
+
     setActiveTrackers(config = {}) {
         const changed = this.enableHands !== (config.hands !== false)
             || this.enableFace !== (config.face === true)
@@ -711,6 +718,16 @@ export class InputSystem {
                 this._kinectLost = true;
                 this.fallback.enable();
                 console.warn('⚠️ Pont Kinect muet, bascule sur souris/clavier.');
+
+                // LA BASCULE DOIT SE VOIR À L'ÉCRAN.
+                //
+                // Elle n'allait qu'à la console, que personne ne regarde en
+                // jouant. Or le repli synthétise son propre squelette, posé
+                // sous la souris : souris immobile, squelette immobile — et
+                // l'image couleur continue d'arriver par sa socket. Vu de la
+                // borne, cela ne ressemble pas à un changement de source mais
+                // à un plantage, et c'est ainsi que ça a été rapporté.
+                this._avisSource = 'Pont Kinect muet — souris et clavier prennent le relais';
             }
             this._updateFromFallback(display, dt, p1, p2);
             return;
@@ -719,6 +736,7 @@ export class InputSystem {
         if (this._kinectLost) {
             this._kinectLost = false;
             console.log('🦴 Pont Kinect de retour.');
+            this._avisSource = 'Pont Kinect de retour';
         }
 
         // Le pas de temps nourrit le lissage adaptatif du visage.
