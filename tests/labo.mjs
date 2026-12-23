@@ -222,6 +222,22 @@ if (!await page.evaluate(() => window.labo.inputs.enableFace)) {
 }
 console.log('✓ le rallumer le relance');
 
+// --- 2 quater. Les DEUX mains du capteur sont visibles ---
+// « La Kinect ne reconnaît qu'une main ? » — non : elle suit les deux, et la
+// borne n'en retient qu'une pour le curseur. L'autre restait invisible au
+// diagnostic, donc invérifiable.
+const deuxMainsVues = await page.evaluate(() => window.labo.inputs.players[0]?.mains);
+if (!deuxMainsVues?.gauche || !deuxMainsVues?.droite) {
+    throw new Error('les deux mains du capteur ne sont pas exposées');
+}
+if (Math.abs(deuxMainsVues.gauche.x - deuxMainsVues.droite.x) < 0.02) {
+    throw new Error('les deux mains sont au même endroit : ce n\'en est pas deux');
+}
+const ligneMains = await page.evaluate(() =>
+    [...document.querySelectorAll('#t-mains tr')].map((r) => r.textContent).join(' | '));
+if (!/mains vues/.test(ligneMains)) throw new Error('la ligne « mains vues » manque');
+console.log('✓ les deux mains du capteur sont tracées et nommées');
+
 // --- 2 quater bis. Choisir la webcam n'est pas une anomalie ---
 // Le bandeau reprochait un choix délibéré : « le pont répond mais cette page
 // est en mode vision », avec le conseil de prendre la Kinect, alors qu'on

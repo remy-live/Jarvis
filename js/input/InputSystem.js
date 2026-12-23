@@ -789,6 +789,10 @@ export class InputSystem {
             // diagnostic doit pouvoir distinguer « immobile » de « suivi ».
             if (det.pointageFrais !== undefined) target.pointageFrais = det.pointageFrais;
 
+            // Les deux mains du capteur, pour le diagnostic : le jeu n'en
+            // pilote qu'une, mais on doit pouvoir verifier que l'autre est vue.
+            if (det.mains) target.mains = det.mains;
+
             if (veutPose && det.pose) {
                 target.pose = { raw: det.pose };
                 target.poseLandmarks = this._mirror(target.id, det.pose);

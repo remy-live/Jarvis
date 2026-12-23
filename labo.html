@@ -584,6 +584,44 @@ function boucle(timestamp) {
     fournis.face = couches.face
         ? tracerPoints(joueur?.face?.raw, '#7ec98f', 1.6, null, mainsMiroitees) : 0;
 
+    // LES DEUX MAINS DU CAPTEUR, NOMMÉES.
+    //
+    // « La Kinect ne reconnaît qu'une main ? » — non : elle suit les deux, et
+    // la borne n'en retient qu'une pour le curseur. Les vingt et un points
+    // ci-dessus ne concernent donc que celle-là, et l'autre restait
+    // invisible : impossible de vérifier qu'elle est vue.
+    //
+    // Chacune est tracée à sa place, nommée, avec son état de fermeture, et
+    // celle qui tient le curseur est entourée. Les positions arrivent déjà
+    // miroitées par la source — comme le curseur, et contrairement aux
+    // points bruts — d'où le même calcul que lui.
+    const mains = joueur?.mains;
+    if (couches.hand && mains) {
+        for (const [nom, main] of [['gauche', mains.gauche], ['droite', mains.droite]]) {
+            if (!main) continue;
+            const mx = (miroir ? 1 - main.x : main.x) * vue.width;
+            const my = main.y * vue.height;
+            const suivie = mains.suivie === (nom === 'gauche' ? 'left' : 'right');
+
+            ctx.strokeStyle = main.fermee ? '#ff8c42' : '#ffd79a';
+            ctx.lineWidth = suivie ? 2.5 : 1.2;
+            ctx.beginPath();
+            ctx.arc(mx, my, main.fermee ? 7 : 11, 0, Math.PI * 2);
+            ctx.stroke();
+
+            if (suivie) {
+                ctx.beginPath();
+                ctx.arc(mx, my, 16, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = '#ffd79a';
+            ctx.font = '11px ui-monospace, monospace';
+            ctx.fillText(`${nom}${main.fermee ? ' (fermée)' : ''}${suivie ? ' ←' : ''}`,
+                mx + 20, my + 4);
+        }
+    }
+
     // Curseur effectif : ce que les jeux reçoivent réellement.
     //
     // La page n'en dessine qu'UN, celui du joueur 1. Il porte donc son nom :
@@ -663,6 +701,14 @@ function majTableaux(joueur) {
         ['joueur détecté', joueur?.detected ? 'oui' : 'non', joueur?.detected ? 'ok' : 'ko'],
         ['pince', joueur?.pinch ? 'fermée' : 'ouverte', joueur?.pinch ? 'ok' : ''],
         ['bras levés', joueur?.handsUp ? 'oui' : 'non'],
+        ['mains vues', (() => {
+            const m = joueur?.mains;
+            if (!m) return '—';
+            const dire = (main, nom) => (main
+                ? `${nom} ${main.fermee ? 'fermée' : 'ouverte'}` : `${nom} absente`);
+            return `${dire(m.gauche, 'gauche')} · ${dire(m.droite, 'droite')}`
+                + (m.suivie ? ` · curseur : ${m.suivie === 'left' ? 'gauche' : 'droite'}` : '');
+        })(), (joueur?.mains?.gauche && joueur?.mains?.droite) ? 'ok' : 'att'],
         ['main suivie', inputs.kinect?._buffers?.[0]?.side || '—'],
         ['pointage', joueur?.pointageFrais === false
             ? 'figé (main perdue)' : (joueur?.detected ? 'suivi' : '—'),

@@ -521,6 +521,29 @@ export class KinectInput {
 
         const visage = this._faceOf(body, buffer, dt);
 
+        // LES DEUX MAINS, POUR LE DIAGNOSTIC.
+        //
+        // « La Kinect ne reconnaît qu'une main ? » — non : le capteur suit
+        // les deux, et c'est NOUS qui n'en gardons qu'une, celle qui tient le
+        // curseur. Le choix est juste en jeu, où il n'y a qu'un pointeur par
+        // joueur, mais il rendait l'autre main invisible au diagnostic, donc
+        // impossible à vérifier.
+        //
+        // On ne synthétise pas vingt et un points pour chacune : trois
+        // positions et l'état de fermeture suffisent à montrer ce que le
+        // capteur voit, et c'est tout ce qu'on lui demande ici.
+        const decrire = (main) => (main ? {
+            x: 1 - main.tip.x, y: main.tip.y,
+            paumeX: 1 - main.palm.x, paumeY: main.palm.y,
+            poignetX: 1 - main.wrist.x, poignetY: main.wrist.y,
+            fermee: Boolean(main.closed)
+        } : null);
+        const mains = {
+            gauche: decrire(left),
+            droite: decrire(right),
+            suivie: choix.side
+        };
+
         if (!hand) {
             // Squelette vu, mains hors champ : la pose et le visage restent
             // exploitables, le pointage non.
@@ -541,7 +564,8 @@ export class KinectInput {
                 mouthOpen: visage?.mouthOpen ?? false,
                 pose,
                 face: visage?.points ?? null,
-                hand: null
+                hand: null,
+                mains
             };
         }
 
@@ -579,6 +603,7 @@ export class KinectInput {
             pinch: hand.closed,
             mouthOpen: visage?.mouthOpen ?? false,
             pose,
+            mains,
 
             // null tant que le pont n'envoie pas la trame visage : un objet
             // vide ferait croire aux jeux qu'un visage est suivi.
