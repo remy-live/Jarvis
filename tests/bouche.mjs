@@ -107,6 +107,53 @@ if (part < 0.05) {
 }
 console.log(`✓ et fidèle au capteur (ouverte ${(part * 100).toFixed(0)} % du temps)`);
 
+// --- 3. Le masque tient pendant un trou, SANS valider quoi que ce soit ---
+// Mesure sur la borne : 42 trous en cent secondes, le plus long 2119 ms,
+// quand le pont n'en retient que 400. Au-dela, plus aucun point n'arrivait et
+// le masque disparaissait — « les points verts du visage clignotent ».
+// Exige le faux pont avec VISAGE_INTERMITTENT=1.
+const retenue = await page.evaluate(async () => {
+    let bascules = 0; let present = null; let absentes = 0; let total = 0;
+    let ouverteSurRetenu = 0; let retenus = 0;
+
+    for (let i = 0; i < 700; i++) {
+        const masque = Boolean(window.jarvis.inputs.players[0]?.face?.raw);
+        const trame = window.jarvis.inputs.kinect?.bodies?.[0]?.face;
+        total++;
+        if (!masque) absentes++;
+        if (present !== null && masque !== present) bascules++;
+        present = masque;
+
+        // Masque affiche alors que le pont n'envoie plus rien : c'est la
+        // retenue. Elle ne doit JAMAIS annoncer la bouche ouverte, sans quoi
+        // deux secondes d'un oui perime feraient gober des noisettes.
+        if (masque && !trame) {
+            retenus++;
+            if (window.jarvis.engine.currentState?.isOpen) ouverteSurRetenu++;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    return { bascules, absentes, total, ouverteSurRetenu, retenus };
+});
+
+if (!retenue.retenus) {
+    throw new Error('aucune image retenue : le pont ne perd jamais le visage '
+        + '— lancez-le avec VISAGE_INTERMITTENT=1');
+}
+if (retenue.absentes > retenue.total * 0.05) {
+    throw new Error(`masque absent ${retenue.absentes}/${retenue.total} relevés : `
+        + 'il clignote encore');
+}
+console.log(`✓ le masque tient pendant les trous `
+    + `(${retenue.bascules} bascules, ${retenue.retenus} images retenues)`);
+
+if (retenue.ouverteSurRetenu > retenue.retenus * 0.05) {
+    throw new Error(`bouche ouverte sur ${retenue.ouverteSurRetenu} des `
+        + `${retenue.retenus} images retenues : un masque périmé valide une action`);
+}
+console.log(`✓ et ne valide rien : bouche ouverte sur `
+    + `${retenue.ouverteSurRetenu} image(s) retenue(s) sur ${retenue.retenus}`);
+
 if (erreurs.length) throw new Error(`erreurs console : ${erreurs.join(' · ')}`);
 console.log('\n✅ TOUT PASSE');
 await navigateur.close();

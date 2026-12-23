@@ -153,6 +153,15 @@ const HAND_SWITCH_DELAY = 0.25;
  * refermer peut attendre un peu plus, car c'est ce délai qui empêche une
  * bouche ouverte de se refermer au milieu d'une bouchée.
  */
+/**
+ * Combien de temps la page garde le dernier masque, en secondes.
+ *
+ * Calé sur le pire trou mesuré sur la borne — 2119 ms — avec une marge : en
+ * deçà, le masque clignoterait encore ; bien au-delà, il resterait affiché
+ * alors que le joueur est parti.
+ */
+const RETENUE_VISAGE_S = 2.5;
+
 const MOUTH_OPEN_DELAY = 0.07;
 const MOUTH_CLOSE_DELAY = 0.20;
 
@@ -626,12 +635,86 @@ export class KinectInput {
      *
      * @returns {{points: Array, mouthOpen: boolean}|null}
      */
+    /**
+     * MASQUE RETENU PAR LA PAGE, QUAND LE PONT N'ENVOIE PLUS RIEN.
+     *
+     * Le pont garde sa dernière trame 400 ms puis la jette. Or le moteur de
+     * visage HD perd la figure bien plus longtemps : mesuré sur la borne,
+     * QUARANTE-DEUX trous en cent secondes, LE PLUS LONG 2119 ms. Au-delà des
+     * 400 ms, plus aucun point n'arrive et le masque disparaît en entier —
+     * « les points verts du visage clignotent ».
+     *
+     * Rallonger la retenue du pont demanderait une recompilation pour un seul
+     * nombre, et surtout elle ne distingue pas l'affichage du jeu. La page
+     * garde donc elle-même le dernier masque, remorqué à la tête par le
+     * squelette, qui lui reste suivi pendant ces trous.
+     *
+     * UN MASQUE RETENU NE VALIDE RIEN. La bouche est forcée fermée et la
+     * trame marquée non fraîche : sans cela, deux secondes d'un « oui » périmé
+     * feraient gober des noisettes qu'on n'a pas gobées et valideraient une
+     * grimace qu'on ne fait plus. La continuité est pour l'œil, pas pour le
+     * score.
+     *
+     * L'écart est recalculé depuis l'instantané et l'ancre, jamais cumulé
+     * d'une image à l'autre : une addition répétée dériverait.
+     */
+    _visageRetenu(body, buffer, dt) {
+        if (!buffer.faceSnap) return null;
+
+        buffer.faceAge = (buffer.faceAge || 0) + dt;
+        if (buffer.faceAge > RETENUE_VISAGE_S) {
+            buffer.faceSnap = null;
+            return null;
+        }
+
+        const tete = (body.joints || {}).head;
+        const snap = buffer.faceSnap;
+        let dx = 0;
+        let dy = 0;
+        if (tete && tete.nx !== undefined && snap.ancre) {
+            const ex = this._nx(tete) - snap.ancre.x;
+            const ey = tete.ny * Y_SQUARE - snap.ancre.y;
+            if (Number.isFinite(ex) && Number.isFinite(ey)) { dx = ex; dy = ey; }
+        }
+
+        const points = buffer.face;
+        for (let i = 0; i < points.length; i++) {
+            points[i].visibility = snap.vus[i];
+            if (!snap.vus[i]) continue;
+            points[i].x = snap.x[i] + dx;
+            points[i].y = snap.y[i] + dy / Y_SQUARE;
+        }
+
+        // LA BOUCHE SE FERME DANS L'INSTANTANÉ REJOUÉ.
+        //
+        // Annoncer `mouthOpen: false` ne suffisait pas, et l'épreuve l'a
+        // montré : 194 relevés de bouche ouverte sur un masque retenu. Les
+        // jeux ne lisent pas ce drapeau mais la GÉOMÉTRIE — Noisettes compare
+        // l'écart des points 13 et 14 à la hauteur du visage. Un instantané
+        // pris bouche ouverte la gardait donc ouverte deux secondes durant,
+        // et faisait gober des noisettes qu'on n'avait pas gobées.
+        //
+        // Les deux points sont ramenés sur leur milieu : l'écart s'annule,
+        // la bouche est fermée pour qui la mesure, et le masque reste à sa
+        // place pour qui le regarde.
+        const haut = points[13];
+        const bas = points[14];
+        if (haut && bas && haut.visibility && bas.visibility) {
+            const mx = (haut.x + bas.x) / 2;
+            const my = (haut.y + bas.y) / 2;
+            haut.x = mx; haut.y = my;
+            bas.x = mx; bas.y = my;
+        }
+
+        return { points, mouthOpen: false, frais: false };
+    }
+
     _faceOf(body, buffer, dt) {
         const face = body.face;
         const eyeLeft = face?.points?.eyeLeft;
         const eyeRight = face?.points?.eyeRight;
         const nose = face?.points?.nose;
-        if (!eyeLeft || !eyeRight || !nose) return null;
+        if (!eyeLeft || !eyeRight || !nose) return this._visageRetenu(body, buffer, dt);
 
         // DEUXIÈME VERROU, CÔTÉ PAGE.
         //
@@ -641,7 +724,9 @@ export class KinectInput {
         // recompiler — et un nez sur l'origine suffit à envoyer tout le masque
         // dans le coin de l'image. Le refus coûte trois comparaisons ; le
         // laisser passer coûte un masque faux, que rien en aval ne rattrape.
-        if (!valide(nose) || !valide(eyeLeft) || !valide(eyeRight)) return null;
+        if (!valide(nose) || !valide(eyeLeft) || !valide(eyeRight)) {
+            return this._visageRetenu(body, buffer, dt);
+        }
 
         const points = buffer.face;
         for (const point of points) point.visibility = 0;
@@ -861,6 +946,31 @@ export class KinectInput {
         const gap = mouthOpen ? 1.3 : 0.06;
         place(13, 0, 0.85 - gap / 2);
         place(14, 0, 0.85 + gap / 2);
+
+        // INSTANTANÉ, POUR TENIR PENDANT LE PROCHAIN TROU.
+        //
+        // On copie les coordonnées plutôt que de garder la référence : les
+        // points sont un tampon réutilisé à chaque image, donc une référence
+        // ne garderait rien du tout. L'ancre est la position de la tête à cet
+        // instant ; c'est d'elle que se mesurera l'écart du remorquage.
+        let snap = buffer.faceSnap;
+        if (!snap || snap.x.length !== points.length) {
+            snap = {
+                x: new Float32Array(points.length),
+                y: new Float32Array(points.length),
+                vus: new Uint8Array(points.length),
+                ancre: null
+            };
+        }
+        for (let i = 0; i < points.length; i++) {
+            snap.x[i] = points[i].x;
+            snap.y[i] = points[i].y;
+            snap.vus[i] = points[i].visibility ? 1 : 0;
+        }
+        snap.ancre = teteX !== null
+            ? { x: teteX, y: teteY } : null;
+        buffer.faceSnap = snap;
+        buffer.faceAge = 0;
 
         return { points, mouthOpen };
     }

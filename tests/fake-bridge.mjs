@@ -110,6 +110,11 @@ const NEZ_INVALIDE = process.env.NEZ_INVALIDE === '1';
 // seuil. C'est ce papillonnement que ce reglage reproduit.
 const BOUCHE_VACILLANTE = process.env.BOUCHE_VACILLANTE === '1';
 
+// Le moteur de visage HD perd la figure souvent et longtemps : mesure sur la
+// borne, 42 trous en cent secondes, le plus long 2119 ms. On reproduit ce
+// regime - presence six secondes, absence deux - pour eprouver la retenue.
+const VISAGE_INTERMITTENT = process.env.VISAGE_INTERMITTENT === '1';
+
 // « Haut les mains » : les deux mains a la meme hauteur, a un tremblement
 // pres. C'est le cas ou l'hysteresis spatiale seule lache.
 const MAINS_EGALES = process.env.MAINS_EGALES === '1';
@@ -136,6 +141,7 @@ function bruit() {
 const Y_SQUARE = 9 / 16;
 
 function face(time) {
+    if (VISAGE_INTERMITTENT && (time % 8) >= 6) return null;
     const tete = { x: 0.5, y: 0.17 };
     const ecart = 0.035;
     const phase = Math.floor(time) % 4;

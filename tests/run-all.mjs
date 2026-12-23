@@ -122,7 +122,8 @@ try {
     await fermerPont();
     pont = lancerFond('tests/fake-bridge.mjs', PORT_PONT,
         { MAINS_INTERMITTENTES: '1', NEZ_INVALIDE: '1', MAINS_EGALES: '1',
-          BOUCHE_VACILLANTE: '1' });
+          BOUCHE_VACILLANTE: '1',
+          VISAGE_INTERMITTENT: '1' });
     if (!await attendrePort(PORT_PONT, true)) throw new Error('le faux pont n\'a pas redémarré');
     console.log('\n— pont Kinect relancé : mains intermittentes, nez aberrant, mains a hauteur egale —');
     resultats.push(await suite('pointage & visage', 'tests/pointage.mjs'));
