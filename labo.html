@@ -40,6 +40,11 @@ button:disabled { opacity: 0.4; cursor: default; }
     display: none;
 }
 #bandeau.visible { display: block; }
+/* Information choisie, et non anomalie : le bandeau ne doit pas crier. */
+#bandeau.calme {
+    background: #06202a; color: #7fd4e8; border-bottom-color: #0d3847;
+}
+#bandeau.calme code { color: #b8e9f5; }
 #bandeau code {
     background: #000; padding: 1px 6px; border-radius: 4px; color: #ffd79a;
 }
@@ -924,8 +929,25 @@ function majBandeau() {
         return;
     }
 
-    // Pont présent mais la borne analyse quand même : le cas d'un pont
-    // lancé après coup, qui ne sert à rien tant qu'on n'a pas rechargé.
+    // LA WEBCAM A ÉTÉ CHOISIE : LE PONT QUI RÉPOND N'EST PAS UNE ANOMALIE.
+    //
+    // Ce bandeau avertissait d'un cas précis — un pont lancé APRÈS la page,
+    // qui ne sert à rien tant qu'on n'a pas rechargé. Mais il se déclenchait
+    // dès que le pont répondait en mode vision, donc aussi quand on venait
+    // de demander « webcam + MediaPipe » : il reprochait alors un choix
+    // delibéré, et conseillait de prendre la Kinect. Vu de l'écran, cela
+    // ressemble à une panne.
+    if (choixSource === 'webcam') {
+        b.innerHTML = 'Webcam + MediaPipe, comme demandé — le pont Kinect '
+            + 'répond aussi, choisissez « Kinect » pour l\'utiliser. '
+            + 'Un seul modèle tourne par image : coupez « visage » et '
+            + '« squelette » pour rendre son rythme à la main.';
+        b.className = 'visible calme';
+        return;
+    }
+
+    // Pont présent et vision NON demandée : le cas d'un pont lancé après
+    // coup, qui ne sert à rien tant qu'on n'a pas rechargé.
     b.innerHTML = 'Le pont répond, mais cette page est en mode '
         + `<code>${inputs.mode}</code> — choisissez « Kinect » dans la liste, `
         + 'ou rechargez la page.';

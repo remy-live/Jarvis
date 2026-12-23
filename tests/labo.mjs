@@ -222,6 +222,27 @@ if (!await page.evaluate(() => window.labo.inputs.enableFace)) {
 }
 console.log('✓ le rallumer le relance');
 
+// --- 2 quater bis. Choisir la webcam n'est pas une anomalie ---
+// Le bandeau reprochait un choix délibéré : « le pont répond mais cette page
+// est en mode vision », avec le conseil de prendre la Kinect, alors qu'on
+// venait de demander la webcam. Vu de l'écran, cela ressemble à une panne.
+await page.selectOption('#source', 'webcam');
+await page.waitForTimeout(2500);
+const bandeau = await page.evaluate(() => {
+    const b = document.getElementById('bandeau');
+    return { classe: b.className, texte: b.textContent };
+});
+if (/choisissez « Kinect » dans la liste/.test(bandeau.texte)
+    && !/comme demandé/.test(bandeau.texte)) {
+    throw new Error('le bandeau reproche la webcam alors qu\'elle a été choisie');
+}
+if (bandeau.classe.includes('visible') && !bandeau.classe.includes('calme')) {
+    throw new Error(`bandeau d'alerte sur un choix délibéré : « ${bandeau.texte} »`);
+}
+console.log('✓ choisir la webcam ne déclenche pas d\'alerte');
+await page.selectOption('#source', 'auto');
+await page.waitForTimeout(2000);
+
 // --- 2 quinquies. Le laboratoire peut demander deux mains ---
 // `numHands` suit le nombre de joueurs, et la borne en déclare un : « MediaPipe
 // ne voit qu'une main ». Ce n'est pas une panne, mais le laboratoire doit
