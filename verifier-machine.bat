@@ -48,8 +48,13 @@ echo.
 
 echo [MEMOIRE]
 powershell -NoProfile -Command ^
-  "$o = Get-CimInstance Win32_OperatingSystem; '  installee : ' + [math]::Round($o.TotalVisibleMemorySize/1MB,1) + ' Go'; '  libre     : ' + [math]::Round($o.FreePhysicalMemory/1MB,1) + ' Go'"
+  "$o = Get-CimInstance Win32_OperatingSystem; '  installee : ' + [math]::Round($o.TotalVisibleMemorySize/1MB,1) + ' Go'; '  libre     : ' + [math]::Round($o.FreePhysicalMemory/1MB,1) + ' Go (hors cache : ce chiffre seul ne prouve rien)'"
+powershell -NoProfile -Command ^
+  "$c = (Get-Counter '\Memory\%% Committed Bytes In Use' -EA SilentlyContinue).CounterSamples.CookedValue; if ($c) { '  engagee   : ' + [math]::Round($c) + ' %% de la limite - AU-DELA DE 85 %%, LA MACHINE PAGINE' } else { '  engagee   : compteur indisponible (nom francise)' }"
 echo.
+echo   Les huit plus gros consommateurs :
+powershell -NoProfile -Command ^
+  "Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ Nom = $_.Name; Go = [math]::Round((($_.Group | Measure-Object WorkingSet64 -Sum).Sum)/1GB,2); N = $_.Count } } | Sort-Object Go -Descending | Select-Object -First 8 | ForEach-Object { '    ' + $_.Go.ToString('0.00') + ' Go  ' + $_.Nom + ' (x' + $_.N + ')' }"
 
 echo [A VERIFIER DANS CHROME]
 echo   Ouvrez  chrome://gpu  et cherchez la ligne
