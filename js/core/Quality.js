@@ -128,8 +128,25 @@ export class Quality {
      * @param {number} inferenceMs - coût de la dernière analyse
      */
     update(dt, fps, inferenceMs) {
-        // Hors vision, les leviers de ce module n'ont aucune prise
-        if (!this.auto || this.inputs.mode !== 'vision') return;
+        // SOUS KINECT AUSSI, UN LEVIER A PRISE.
+        //
+        // Ce module ne tournait qu'en mode vision, au motif que ses leviers
+        // n'ont aucune prise ailleurs. C'est vrai de deux d'entre eux — la
+        // définition de la webcam et celle de l'analyse ne servent à rien
+        // quand c'est le capteur qui détecte — mais FAUX du troisième : la
+        // largeur du retour caméra, donc de l'image de fond, que le capteur
+        // alimente exactement comme la webcam. Et des incrustations, tracées
+        // sur ce même canevas.
+        //
+        // Conséquence observée sur la borne : « Palier : élevée (auto) ·
+        // Baisses abandonnées : aucune » affiché à DOUZE images par seconde.
+        // Le seul réglage automatique capable d'alléger la borne restait
+        // muet précisément quand il fallait qu'il parle.
+        //
+        // Les deux leviers inertes sont appliqués sans effet, ce qui ne coûte
+        // rien : la webcam est éteinte et l'analyse ne tourne pas.
+        const pilotable = this.inputs.mode === 'vision' || this.inputs.mode === 'kinect';
+        if (!this.auto || !pilotable) return;
 
         this._since += dt;
         if (this._since < WARMUP) return;
