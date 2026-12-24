@@ -298,6 +298,27 @@ export class KinectInput {
      * Une WebSocket ouverte ne suffit pas : le pont peut tourner sans
      * capteur et ne jamais rien émettre. On exige du trafic récent.
      */
+    /**
+     * Excuse au pont le temps pendant lequel la PAGE etait bloquee.
+     *
+     * « L'image s'est freeze puis j'ai eu le message pont absent. » Le gel
+     * precede l'accusation, et il en est la cause : pendant un blocage du fil
+     * principal, aucun message n'est traite, `lastMessageAt` vieillit, et la
+     * boucle qui reprend lit un pont « absent » alors qu'il n'a jamais cesse
+     * d'emettre. J'avais ecrit le contraire — que les messages s'accumulent
+     * dans la socket et que l'horodatage se remet a jour des la reprise :
+     * c'est vrai quand la boucle repart APRES la distribution des messages,
+     * et l'ordre n'est pas garanti.
+     *
+     * Le temps du gel est donc rendu au pont, plutot que retenu contre lui.
+     *
+     * @param {number} ms - duree du blocage observee par la boucle
+     */
+    pardonnerGel(ms) {
+        if (!(ms > 0)) return;
+        this.lastMessageAt += ms;
+    }
+
     get available() {
         // CE DÉLAI-CI DÉCIDE D'UN CHANGEMENT DE SOURCE : IL DOIT ÊTRE LONG.
         //

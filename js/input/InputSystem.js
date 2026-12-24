@@ -711,7 +711,26 @@ export class InputSystem {
             this._drawCameraFeedback();
         }
 
+        // UNE IMAGE IGNOREE NE SUFFIT PAS A CONDAMNER LE PONT.
+        //
+        // « L'image s'est freeze puis j'ai eu le message pont absent. » Le gel
+        // precede l'accusation et il en est la cause : pendant un blocage du
+        // fil principal aucun message n'est traite, l'horodatage vieillit, et
+        // la reprise lit un pont « absent » alors qu'il n'a jamais cesse
+        // d'emettre. Le moteur rend bien ce temps au pont, mais l'ordre des
+        // deux lectures dans l'image de reprise n'est pas garanti.
+        //
+        // Exiger trois images de suite coupe court a toute question d'ordre :
+        // l'image de reprise ne compte que pour une, et la suivante, normale,
+        // remet le compteur a zero. Devant une panne reelle, trois images
+        // passent en une fraction de seconde.
         if (!this.kinect?.available) {
+            this._sansPont = (this._sansPont || 0) + 1;
+        } else {
+            this._sansPont = 0;
+        }
+
+        if (this._sansPont >= 3) {
             // Le pont a lâché en cours de route : la souris prend le relais
             // plutôt que de laisser la borne figée sur un dernier squelette.
             if (!this._kinectLost) {

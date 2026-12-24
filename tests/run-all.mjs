@@ -116,6 +116,7 @@ try {
     resultats.push(await suite('menu à la main', 'tests/menu-main.mjs'));
     resultats.push(await suite('joueur fantôme', 'tests/fantome.mjs'));
     resultats.push(await suite('qualité sous Kinect', 'tests/qualite-kinect.mjs'));
+    resultats.push(await suite('gel de la page', 'tests/gel-page.mjs'));
 
     // Le pointeur et le visage quand la source décroche. Il faut un pont
     // qui perde la main par moments : on relance le faux pont avec ce

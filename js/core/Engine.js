@@ -258,6 +258,14 @@ export class Engine {
         this._dernierHorodatage = timestamp;
         if (reel > 0 && reel < 2000) this._mesurerPhase('reel', reel);
 
+        // UN GEL DE LA PAGE N'EST PAS UNE PANNE DU PONT.
+        //
+        // « L'image s'est freeze puis j'ai eu le message pont absent. »
+        // Pendant un blocage du fil principal, aucun message n'est traite : le
+        // pont parait muet alors qu'il emet toujours. On lui rend ce temps-la.
+        // Au-dela d'une demi-seconde, ce n'est plus un a-coup mais un gel.
+        if (reel > 500) this.inputs.kinect?.pardonnerGel?.(reel);
+
         // CHRONOMÈTRE PAR PHASE.
         //
         // « Avec mon mini PC aucun jeu ne fonctionne bien », alors que la
