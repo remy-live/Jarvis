@@ -589,6 +589,24 @@ export class DebugPanel {
                         // à corriger dans le code ; s'il est gros, il part dans
                         // le GPU — compositing, remplissage, flous — et aucune
                         // optimisation de logique n'y changera rien.
+                        label: 'dont messages du pont',
+                        get: () => {
+                            const c = this.engine.inputs.kinect?.coutHorsBoucle?.();
+                            if (!c) return '—';
+                            return { text: `${c.messages.toFixed(1)} ms par seconde`,
+                                state: c.messages > 200 ? 'bad' : c.messages > 60 ? 'warn' : 'good' };
+                        }
+                    },
+                    {
+                        label: 'dont attente décodage couleur',
+                        get: () => {
+                            const c = this.engine.inputs.kinect?.coutHorsBoucle?.();
+                            if (!c) return '—';
+                            return { text: `${c.decodage.toFixed(1)} ms par seconde`,
+                                state: c.decodage > 200 ? 'bad' : c.decodage > 60 ? 'warn' : 'good' };
+                        }
+                    },
+                    {
                         label: 'hors boucle (GPU, compositing)',
                         get: () => {
                             const p = profil();

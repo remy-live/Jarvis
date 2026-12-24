@@ -264,6 +264,23 @@ export class InputSystem {
     //  B. AFFICHAGE DU RETOUR CAMÉRA
     // ==========================================================
 
+    /**
+     * Retire ou rend le calque du retour caméra, touche « O ».
+     *
+     * Non pas un confort d'affichage mais une MESURE : c'est la seule façon
+     * de departager le dessin dans ce canevas, que le réglage automatique a
+     * déjà innocenté, et la composition du calque lui-même, qu'il n'a pas
+     * touchée. Une surface étirée sur tout l'écran coûte au compositeur
+     * autant quelle que soit la définition de sa source.
+     */
+    toggleFond() {
+        this.fondEteint = !this.fondEteint;
+        this.feedbackCanvas.style.visibility = this.fondEteint ? 'hidden' : '';
+        // Le canevas garde sa place dans la mise en page ; seul le
+        // compositeur cesse de le peindre. Et plus rien n'y est dessiné.
+        return this.fondEteint;
+    }
+
     toggleView() {
         const cl = this.feedbackCanvas.classList;
         if (cl.contains('view-vignette')) cl.replace('view-vignette', 'view-fullscreen');
@@ -887,6 +904,7 @@ export class InputSystem {
     }
 
     _drawCameraFeedback() {
+        if (this.fondEteint) return;
         this.resizeFeedbackCanvas();
         const ctx = this.feedbackCtx;
         const w = this.feedbackCanvas.width;

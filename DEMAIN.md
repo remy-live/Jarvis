@@ -65,6 +65,7 @@ changer de page.
 | `V` | change la vue du retour vidéo |
 | `C` | photo |
 | `R` | vidéo |
+| `O` | Éteint l'image de fond. Sert à MESURER : si la cadence monte nettement sans elle, le calque du retour caméra est en cause. |
 | `K` | bascule Kinect / webcam |
 | `I` | diagnostic — la section **BUDGET D'IMAGE** dit où part le temps |
 

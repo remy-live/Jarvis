@@ -258,6 +258,14 @@ export class KinectInput {
         this.lastMessageAt = 0;
         this.messageCount = 0;
 
+        // Ce que le pont coute hors de la boucle de rendu : lecture des
+        // messages et decodage de l image couleur, cumules entre deux
+        // relevés. Voir coutHorsBoucle().
+        this._cumulMessages = 0;
+        this._cumulDecodage = 0;
+        this._cumulDepuis = 0;
+        this._dernierCout = null;
+
         /** Associe un identifiant de corps Kinect à une place de joueur. */
         this._slots = [null, null];
 
@@ -317,6 +325,49 @@ export class KinectInput {
     pardonnerGel(ms) {
         if (!(ms > 0)) return;
         this.lastMessageAt += ms;
+    }
+
+    /**
+     * Ce que le pont coûte EN DEHORS de la boucle de rendu, en ms par seconde.
+     *
+     * La borne mesure son image entière à moins d'une milliseconde pendant que
+     * l'image réelle prend soixante millisecondes : quatre-vingt-dix-neuf pour
+     * cent du temps passe hors de la boucle, et il fallait pouvoir nommer ce
+     * qui s'y trouve. Deux postes y vivent côté JavaScript, tous deux dans des
+     * gestionnaires d'évenements que la boucle ne traverse jamais : la lecture
+     * des messages du squelette, et le décodage de l'image couleur.
+     *
+     * Ce qui reste après ces deux-là n'est pas du JavaScript : c'est le
+     * compositeur, la mise en page du DOM, ou le ramasse-miettes.
+     *
+     * CE QUE LE SECOND CHIFFRE N'EST PAS. Le décodage est mesuré de la demande
+     * à la réponse, donc en temps d'attente, non en temps processeur : sur un
+     * fil occupé il inclut la file. Un chiffre élevé dit « le décodage tarde »,
+     * ce qui peut vouloir dire qu'il coûte cher OU que la machine est prise
+     * ailleurs. Il départage mal les deux, et c'est honnête de le lire ainsi.
+     * Le premier chiffre, lui, est bien du temps passé dans le gestionnaire.
+     */
+    coutHorsBoucle() {
+        const maintenant = performance.now();
+        if (!this._cumulDepuis) {
+            // Premier appel : il ouvre la fenetre de mesure, il ne la ferme
+            // pas. Sans cette amorce, `ecoule` restait nul a chaque appel et
+            // le releve ne demarrait jamais.
+            this._cumulDepuis = maintenant;
+            return null;
+        }
+        const ecoule = maintenant - this._cumulDepuis;
+        if (ecoule < 500) return this._dernierCout || null;
+
+        const parSeconde = (cumul) => (cumul / ecoule) * 1000;
+        this._dernierCout = {
+            messages: parSeconde(this._cumulMessages),
+            decodage: parSeconde(this._cumulDecodage)
+        };
+        this._cumulMessages = 0;
+        this._cumulDecodage = 0;
+        this._cumulDepuis = maintenant;
+        return this._dernierCout;
     }
 
     get available() {
@@ -398,7 +449,9 @@ export class KinectInput {
             this.colorBytes = event.data.size;
             if (this._colorBusy) return;
             this._colorBusy = true;
+            const tDecodage = performance.now();
             createImageBitmap(event.data).then((bitmap) => {
+                this._cumulDecodage += performance.now() - tDecodage;
                 if (moi !== this._colorGen) { bitmap.close(); return; }
                 this.colorImage?.close?.();
                 this.colorImage = bitmap;
@@ -425,9 +478,11 @@ export class KinectInput {
 
         this.socket.onmessage = (event) => {
             try {
+                const tMessage = performance.now();
                 const data = JSON.parse(event.data);
                 this.bodies = Array.isArray(data.bodies) ? data.bodies : [];
                 this._corpsRecusA = performance.now();
+                this._cumulMessages += this._corpsRecusA - tMessage;
                 this.lastMessageAt = performance.now();
                 this.messageCount++;
             } catch (error) {

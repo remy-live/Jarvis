@@ -88,6 +88,17 @@ export class Engine {
             // L'équivalence des repères entre la Kinect et MediaPipe se
             // vérifie à l'œil sur la borne, pas sur le papier.
             case 'k': this.inputs.toggleKinectMirror(); break;
+
+            // ÉTEINDRE LE FOND, POUR SAVOIR CE QU'IL COÛTE.
+            //
+            // Le réglage automatique a essayé de rétrécir le canevas du
+            // retour caméra et a conclu « le goulot est ailleurs ». Cela
+            // innocente le DESSIN dans ce canevas, pas la COMPOSITION du
+            // calque : une surface étirée sur tout l'écran coûte au
+            // compositeur la même chose quelle que soit la définition de sa
+            // source. Les deux ne se départagent qu'en retirant le calque.
+            case 'o': this.inputs.toggleFond(); break;
+
             default: break;
         }
     }
